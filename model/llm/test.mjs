@@ -48,6 +48,40 @@ await test('capabilities：分层判定', async () => {
   eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-reasoner' }).thinking, true, 'deepseek-reasoner thinking')
   eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4.1-flash' }).vision, true, 'deepseek-v4.1-flash vision（视觉理解版）')
   eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4-pro' }).vision, false, 'deepseek-v4-pro 纯文本')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek/deepseek-v4-flash-vision-exp' }).vision, true, 'deepseek-v4-flash-vision 视觉实验版')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek/deepseek-v4-flash' }).vision, false, 'deepseek-v4-flash 普通版纯文本')
+  eq(detectCapabilities({ protocol: 'openai', model: 'gpt-6-luna' }).vision, true, 'gpt-6 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'openai/gpt-6.1-sol' }).vision, true, '带厂商前缀的 GPT-6 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'google/gemini-4-argon' }).vision, true, '带厂商前缀的 Gemini 4 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'gemini-embedding-2' }).vision, false, 'Gemini embedding 不误标 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'claude-fable-5-2' }).vision, true, 'Claude Fable vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'doubao-seed-2.1' }).vision, true, '豆包 Seed vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'doubao-pro-32k' }).vision, false, '豆包纯文本 pro 不误标')
+  eq(detectCapabilities({ protocol: 'openai', model: 'gemini-4-argon' }).vision, true, 'gemini-4 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'MiniMaxAI/MiniMax-M3' }).vision, true, 'MiniMax M3 大小写 ID vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'minimax-m4' }).video, true, 'MiniMax M4 video')
+  eq(detectCapabilities({ protocol: 'openai', model: 'zai-org/GLM-5.4' }).vision, true, 'GLM-5.4 大小写 ID vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'zai-org/GLM-5.3' }).vision, false, 'GLM-5.3 纯文本不误标')
+  eq(detectCapabilities({ protocol: 'openai', model: 'Qwen/Qwen3.8-Omni-Flash' }).audio, true, 'Qwen3.8 Omni audio')
+  eq(detectCapabilities({ protocol: 'openai', model: 'Qwen/Qwen3.7-Max' }).vision, false, 'Qwen3.7 Max 纯文本不误标')
+  eq(detectCapabilities({ protocol: 'openai', model: 'Qwen/Qwen3.8-2.4T-A95B' }).vision, false, 'Qwen3.8 2.4T 纯文本不误标')
+  eq(detectCapabilities({ protocol: 'openai', model: 'xai/grok-4.7' }).vision, true, 'Grok 4.7 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'tencent/hy4' }).vision, true, '混元 Hy4 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'tencent/hy4-preview' }).vision, false, 'Hy4 preview 纯文本')
+  eq(detectCapabilities({ protocol: 'openai', model: 'stepfun/Step-5' }).vision, true, 'Step 5 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'meta/muse-spark-1.3' }).vision, true, 'Muse Spark vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'meta/muse-wonder-1.0' }).audio, true, 'Muse Wonder audio')
+  eq(detectCapabilities({ protocol: 'openai', model: 'thinkingmachines/inkling' }).vision, true, 'Inkling vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'thinkingmachines/inkling-2-mini' }).vision, true, 'Inkling 2 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'mistral/mistral-large-4' }).vision, true, 'Mistral Large 4 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'sakana/fugu-ultra' }).vision, true, 'Fugu Ultra vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'qwen/qwen3-vl-30b-a3b-instruct' }).vision, true, 'Qwen3-VL vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'mistralai/pixtral-large-2502' }).vision, true, 'Pixtral vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'meta-llama/llama-4-maverick' }).vision, true, 'Llama 4 vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'google/gemma-3-27b-it' }).vision, true, 'Gemma 3 27B vision')
+  eq(detectCapabilities({ protocol: 'openai', model: 'google/gemma-3-1b-it' }).vision, false, 'Gemma 3 1B 纯文本不误标')
+  eq(detectCapabilities({ protocol: 'openai', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning' }).audio, true, 'Nemotron Omni audio')
+  eq(detectCapabilities({ protocol: 'openai', model: 'nvidia/nemotron-3.5-super-vl' }).vision, true, 'Nemotron VL vision')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.5-pro' }).thinking, true, 'mimo thinking')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.6-pro' }).vision, true, 'mimo-v2.6-pro vision')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.6-pro' }).video, true, 'mimo-v2.6-pro video')
@@ -115,6 +149,15 @@ await test('caps-source：解析 OpenRouter 模态 + prime 后叠加', async () 
     id: 'mime-omni',
     modalities: { input: ['text', 'image/jpeg', 'audio/wav', 'video/mp4', 'application/pdf'], output: ['text'] },
   }), { vision: true, audio: true, video: true, file: true }, 'MIME 列表 → image/audio/video/file')
+  eq(capsFromModelItem({
+    id: 'anthropic-caps',
+    capabilities: { image_input: {}, pdf_input: {}, tools: { supported: true }, thinking: { supported: true } },
+  }), { vision: true, file: true, tools: true, thinking: true }, 'Anthropic image_input/pdf_input 对象 → caps')
+  eq(capsFromModelItem({ id: 'old-openrouter', architecture: { modality: 'text+image->text' } }), { vision: true }, '旧版 architecture.modality 字符串')
+  eq(capsFromModelItem({ id: 'nested-input', input_modalities: { input: ['text', 'image/webp'] } }), { vision: true }, 'input_modalities.input 嵌套')
+  eq(capsFromModelItem({ id: 'top-level', vision: true, supports_pdf_input: true }), { vision: true, file: true }, '顶层 vision / supports_pdf_input')
+  eq(capsFromModelItem({ id: 'cap-input', capabilities: { input: ['text', 'image/png'] } }), { vision: true }, 'capabilities.input 数组')
+  eq(capsFromModelItem({ id: 'cap-false', capabilities: { tools: { supported: false }, reasoning: { supported: false }, vision: { supported: true } } }), { vision: true }, 'capabilities.supported=false 不误标')
 
   clearApiCaps()
   const fakeFetch = async () => ({ ok: true, status: 200, async json() { return { data: [item] } } })
@@ -136,6 +179,33 @@ await test('caps-source：解析 OpenRouter 模态 + prime 后叠加', async () 
   eq(getApiCaps('oc-vision-model')?.vision, true, 'OpenCode MIME 列表 prime 后 vision=true')
   eq(detectCapabilities({ protocol: 'openai', model: 'oc-vision-model' }).vision, true, 'OpenCode 模型可原生看图')
   clearApiCaps()
+
+  // canonical_id / 大小写：用户配置可能填 canonical id，而 /models 主 id 更短；两者都要能查到
+  clearApiCaps()
+  const canonicalItem = {
+    id: 'deepseek-v4.1-flash',
+    canonical_id: 'deepseek/deepseek-v4.1-flash-1017',
+    modalities: { input: ['text', 'image/png'], output: ['text'] },
+  }
+  await primeModelCaps({
+    baseURL: 'https://mock/v1', apiKey: 'k', models: ['DeepSeek/deepseek-v4.1-flash-1017'],
+    fetchImpl: async () => ({ ok: true, status: 200, async json() { return { data: [canonicalItem] } } }),
+  })
+  eq(getApiCaps('deepseek/deepseek-v4.1-flash-1017')?.vision, true, 'canonical_id 命中')
+  eq(getApiCaps('DeepSeek-V4.1-Flash')?.vision, true, '缓存 key 大小写不敏感')
+  clearApiCaps()
+
+  // Anthropic 兼容端点：MiMo 的认证头是 api-key，不能沿用 x-api-key
+  let seenHeaders = null
+  await primeModelCaps({
+    protocol: 'anthropic', preset: 'mimo', baseURL: 'https://mock-anthropic', apiKey: 'mimo-key',
+    models: ['mimo-test'], fetchImpl: async (url, opts) => {
+      seenHeaders = opts.headers
+      return { ok: true, status: 200, async json() { return { data: [{ id: 'mimo-test' }] } } }
+    },
+  })
+  eq(seenHeaders?.['api-key'], 'mimo-key', 'MiMo Anthropic 使用 api-key 认证头')
+  eq(seenHeaders?.['x-api-key'], undefined, 'MiMo Anthropic 不发送 x-api-key')
 })
 
 // ---------- 3. embed ----------

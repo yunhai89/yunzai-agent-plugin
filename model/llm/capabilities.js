@@ -29,6 +29,8 @@ const REGISTRY = [
   // -chat 变体系非推理模型，不判 thinking（下发 reasoning_effort 会被厂商拒绝）。
   { match: /^gpt-5(?!.*-chat)/, caps: { vision: true, tools: true, thinking: true, json_mode: true, file: true } },
   { match: /^gpt-5/, caps: { vision: true, tools: true, thinking: false, json_mode: true, file: true } },
+  // GPT-6 系：推理 + 视觉 + 文件；-chat 变体仍未出现，先按全能力声明。
+  { match: /^gpt-6/, caps: { vision: true, tools: true, thinking: true, json_mode: true, file: true } },
   // GPT-4 系（含 gpt-4o/4.1/turbo）：非推理模型，明确关闭 thinking（避免乐观假定多打一次失败请求）
   { match: /^gpt-4o/, caps: { vision: true, tools: true, thinking: false, json_mode: true, file: true } },
   { match: /^gpt-4\.1/, caps: { vision: true, tools: true, thinking: false, json_mode: true, file: true } },
@@ -36,23 +38,61 @@ const REGISTRY = [
   { match: /^gpt-4(?!o)/, caps: { tools: true, thinking: false, json_mode: true } },
   { match: /^gpt-3\.5/, caps: { tools: true, thinking: false, json_mode: true } },
   { match: /^o[134]/, caps: { tools: true, thinking: true, vision: true } },
-  // Claude
-  { match: /claude-(opus|sonnet|haiku)/, caps: { vision: true, tools: true, thinking: true, caching: true, file: true } },
+  // Claude（含 Fable 等新家族）：全系图像输入
+  { match: /claude/, caps: { vision: true, tools: true, thinking: true, caching: true, file: true } },
   // DeepSeek
   // V4.1 Flash（2026-10-17）新增视觉理解；其余 V4 Pro / 旧版仍是纯文本，不能按家族一刀切开 vision。
   { match: /deepseek-v4\.1-flash/, caps: { vision: true, tools: true, thinking: true, caching: true } },
+  { match: /deepseek-v4-flash-vision/, caps: { vision: true, tools: true, thinking: true, caching: true } },
   { match: /deepseek-r|deepseek-reasoner/, caps: { tools: true, thinking: true, caching: true } },
   { match: /deepseek/, caps: { tools: true, caching: true } },
   // Gemini
+  // Gemini 3/4 全系原生多模态（图/视频/音频/PDF）；2.x 旧规则保留。
+  { match: /gemini-?(3|4)/, caps: { vision: true, video: true, audio: true, file: true, tools: true, thinking: true } },
   { match: /gemini-?(2\.5|2\.0|1\.5)/, caps: { vision: true, tools: true, thinking: true, file: true } },
-  // Kimi / Moonshot
-  { match: /kimi|moonshot/, caps: { tools: true, vision: true } },
-  // Qwen
-  { match: /qwen-?vl|qvq/, caps: { vision: true, tools: true } },
+  // 未列出的 Gemini 变体（exp / omni / pro / flash）按多模态兜底；embedding/tts 除外。
+  { match: /gemini(?!.*(?:embedding|tts))/, caps: { vision: true, tools: true, file: true } },
+  // Kimi / Moonshot：K3 起支持视频，其余 Kimi 至少支持图像。
+  { match: /kimi-k3|kimi-latest|kimi-pro-latest/, caps: { vision: true, video: true, tools: true } },
+  { match: /kimi|moonshot/, caps: { vision: true, tools: true } },
+  // Qwen：先排除确认的纯文本档，再按多模态家族匹配（模型 ID 已统一小写）。
+  { match: /qwen3\.8-2\.4t/, caps: { tools: true } },
+  { match: /qwen3\.7-max/, caps: { tools: true } },
+  { match: /qwen3\.8-omni/, caps: { vision: true, video: true, audio: true, tools: true } },
+  { match: /qwen3\.7-flash/, caps: { vision: true, video: true, tools: true } },
+  { match: /qwen3\.7-plus/, caps: { vision: true, video: true, tools: true } },
+  { match: /qwen3\.(?:5|6|8)|qwen4/, caps: { vision: true, video: true, tools: true } },
+  { match: /qwen.*vl|qvq/, caps: { vision: true, tools: true } },
   { match: /qwen/, caps: { tools: true } },
-  // GLM
-  { match: /glm-?4v|glm.*-v/, caps: { vision: true, tools: true } },
+  // GLM：5.3-flash / 5.4 / 5v 系列多模态；纯文本 5.3 / 5.2 / 5.1 不误标。
+  { match: /glm-5\.4/, caps: { vision: true, video: true, file: true, tools: true } },
+  { match: /glm-(?:4\.6v|5\.3-flash|5v)/, caps: { vision: true, video: true, tools: true } },
+  { match: /glm-?[\d.]+v|glm.*-v/, caps: { vision: true, tools: true } },
   { match: /glm/, caps: { tools: true } },
+  // MiniMax M3 / M3.1 / M4：图像 + 视频；M2.x 保持默认（正文）。
+  { match: /minimax[-_ ]?m[34]/, caps: { vision: true, video: true, tools: true } },
+  // xAI Grok 4.x：图像 + 文件；Grok Build 是带视觉的编码模型。
+  { match: /grok-build/, caps: { vision: true, file: true, tools: true } },
+  { match: /grok-4/, caps: { vision: true, file: true, tools: true, thinking: true } },
+  // 腾讯混元 Hy4（preview 为纯文本）。
+  { match: /hy4-preview/, caps: { tools: true } },
+  { match: /hy4/, caps: { vision: true, tools: true } },
+  // 其它多模态家族（按厂商/模型名，避免把同家族纯文本档误标）。
+  { match: /step-?(?:5|3\.7)/, caps: { vision: true, video: true, tools: true } },
+  { match: /longcat-?2\.5/, caps: { vision: true, tools: true } },
+  { match: /muse-spark/, caps: { vision: true, video: true, file: true, audio: true, tools: true } },
+  { match: /muse-(?:wonder|ember)/, caps: { vision: true, video: true, file: true, audio: true, tools: true } },
+  { match: /inkling(?:-small)?$/, caps: { vision: true, audio: true, tools: true } },
+  { match: /inkling/, caps: { vision: true, tools: true } },
+  { match: /mistral-large-4/, caps: { vision: true, tools: true } },
+  { match: /fugu-/, caps: { vision: true, tools: true } },
+  { match: /pixtral/, caps: { vision: true, tools: true } },
+  { match: /llama-?4/, caps: { vision: true, tools: true } },
+  { match: /gemma-4|gemma-3-(?:4|12|27)b/, caps: { vision: true, tools: true } },
+  { match: /nemotron.*omni/, caps: { vision: true, video: true, audio: true, tools: true } },
+  { match: /nemotron.*vl/, caps: { vision: true, video: true, tools: true } },
+  // 豆包 / 火山方舟：Seed 系列与 vision 模型支持图像；纯文本 pro/lite 不误标。
+  { match: /doubao.*(vision|seed)/, caps: { vision: true, tools: true } },
   // MiMo（小米）：v2.5/v2.6 为全模态（文本/图像/视频/音频）；asr/tts 为语音专用，别当多模态对话模型
   { match: /mimo.*(asr|tts)/, caps: { tools: false, thinking: false, audio: true } },
   { match: /mimo.*(omni|v?2\.[56])/, caps: { vision: true, video: true, audio: true, tools: true, thinking: true } },
@@ -80,8 +120,13 @@ export function detectCapabilities({ protocol = 'openai', vendorCaps, model = ''
     source = 'vendor'
   }
 
+  // 网关常带厂商前缀（openai/gpt-6.1-sol、xai/grok-4.7）；匹配时同时看完整 ID 与最后一段。
+  const modelId = String(model || '').toLowerCase()
+  const modelIds = modelId.includes('/') ? [modelId, modelId.split('/').pop()] : [modelId]
   for (const r of REGISTRY) {
-    if (r.match.test(model)) {
+    // 模型 ID 大小写因厂商/网关而异（Command Code 常见 zai-org/GLM-5.4、Qwen/...），
+    // 统一小写匹配，避免大写 ID 漏掉整条能力规则。
+    if (modelIds.some((id) => r.match.test(id))) {
       Object.assign(result, r.caps)
       if (typeof r.caps.thinking === 'boolean') thinkingKnown = true
       source = 'registry'

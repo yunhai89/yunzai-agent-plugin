@@ -16,7 +16,7 @@
 const TTL_MS = 6 * 3600 * 1000
 const _cache = new Map() // modelId -> { caps, context, at }
 
-const normKey = (model) => String(model || '').trim().replace(/^models\//i, '')
+const normKey = (model) => String(model || '').trim().replace(/^models\//i, '').toLowerCase()
 
 /** 同步读取已缓存的官方能力；无/过期返回 null */
 export function getApiCaps(model) {
@@ -143,21 +143,37 @@ export function contextFromModelItem(item) {
 
 /**
  * 归一 /models 的输入模态字段。不同厂商形状差异很大：
- *  - OpenRouter / 通用：architecture.input_modalities = ['text','image']
+ *  - OpenRouter / 通用：architecture.input_modalities = ['text','image']（旧版也可能是 modality 字符串）
  *  - OpenCode：modalities = { input: ['text','image/jpeg',...], output: ['text'] }
  *  - 部分网关：input_modalities 为逗号分隔字符串，或 { text:true, image:true } 对象
  * @returns {string[]} 小写模态/ MIME 列表
  */
-function normalizeInputModalities(item) {
-  const arch = (item.architecture && typeof item.architecture === 'object') ? item.architecture : {}
-  const raw = arch.input_modalities
-    ?? item.input_modalities
-    ?? item.modalities?.input
-    ?? (Array.isArray(item.modalities) ? item.modalities : null)
+function normalizeInputModalities(raw) {
   if (Array.isArray(raw)) return raw.map((x) => String(x || '').toLowerCase().trim()).filter(Boolean)
-  if (typeof raw === 'string') return raw.split(/[\s,]+/).map((x) => x.toLowerCase().trim()).filter(Boolean)
+  if (typeof raw === 'string') return raw.split(/[^a-z0-9/]+/i).map((x) => x.toLowerCase().trim()).filter(Boolean)
   if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.input) || typeof raw.input === 'string') return normalizeInputModalities(raw.input)
     return Object.entries(raw).filter(([, v]) => v === true || (typeof v === 'string' && v)).map(([k]) => k.toLowerCase())
+  }
+  return []
+}
+
+/** 从模型条目各层字段里取输入模态（兼容不同网关的嵌套形状）。 */
+function inputModalitiesOf(item) {
+  const arch = (item.architecture && typeof item.architecture === 'object') ? item.architecture : {}
+  const candidates = [
+    arch.input_modalities,
+    item.input_modalities,
+    item.modalities?.input,
+    typeof item.modalities === 'string' ? item.modalities : null,
+    Array.isArray(item.modalities) ? item.modalities : null,
+    // OpenRouter 旧版：architecture.modality = 'text+image->text'
+    arch.modality,
+    item.modality,
+  ]
+  for (const raw of candidates) {
+    const list = normalizeInputModalities(raw)
+    if (list.length) return list
   }
   return []
 }
@@ -175,22 +191,34 @@ function capsFromInputModalities(inputs) {
 
 /**
  * 解析 /models 单项 → 正向能力位（无信息返回 null）。
- * 支持 OpenRouter：architecture.input_modalities / supported_parameters；
+ * 支持 OpenRouter：architecture.input_modalities / modality / supported_parameters；
  * 兼容 OpenCode：modalities.input（MIME 列表），以及通用 modalities / input_modalities / capabilities。
  */
 export function capsFromModelItem(item) {
   if (!item || typeof item !== 'object') return null
-  const caps = { ...capsFromInputModalities(normalizeInputModalities(item)) }
+  const caps = { ...capsFromInputModalities(inputModalitiesOf(item)) }
   const arch = (item.architecture && typeof item.architecture === 'object') ? item.architecture : {}
 
-  const c = item.capabilities
-  if (c && typeof c === 'object') {
-    if (c.vision || c.image || c.image_input) caps.vision = true
-    if (c.video || c.video_input) caps.video = true
-    if (c.audio || c.audio_input) caps.audio = true
-    if (c.tools || c.function_calling) caps.tools = true
-    if (c.reasoning || c.thinking) caps.thinking = true
+  const cRaw = item.capabilities
+  const c = Array.isArray(cRaw)
+    ? Object.fromEntries(cRaw.map((x) => [String(x || '').toLowerCase(), true]))
+    : (cRaw && typeof cRaw === 'object' ? cRaw : null)
+  if (c) {
+    // 兼容 boolean 与 {supported:true/false} 两种声明；对象缺 supported 视为支持。
+    const on = (v) => v === true || (!!v && typeof v === 'object' && v.supported !== false)
+    if (on(c.vision) || on(c.image) || on(c.image_input) || on(c.supports_vision)) caps.vision = true
+    if (on(c.video) || on(c.video_input) || on(c.supports_video)) caps.video = true
+    if (on(c.audio) || on(c.audio_input) || on(c.supports_audio)) caps.audio = true
+    if (on(c.pdf_input) || on(c.document_input) || on(c.file_input) || on(c.supports_pdf_input)) caps.file = true
+    if (on(c.tools) || on(c.function_calling)) caps.tools = true
+    if (on(c.reasoning) || on(c.thinking)) caps.thinking = true
+    // 少数网关把模态放在 capabilities.input / capabilities.modalities.input
+    const nested = normalizeInputModalities(c.input_modalities ?? c.modalities?.input ?? (Array.isArray(c.modalities) ? c.modalities : null) ?? c.input)
+    if (nested.length) Object.assign(caps, capsFromInputModalities(nested))
   }
+  // 通用顶层能力位（部分厂商不用 architecture / capabilities）
+  if (item.vision === true || item.supports_vision === true) caps.vision = true
+  if (item.pdf_input === true || item.supports_pdf_input === true) caps.file = true
 
   const spRaw = arch.supported_parameters || item.supported_parameters
   const sp = Array.isArray(spRaw) ? spRaw.map((x) => String(x).toLowerCase()) : []
@@ -204,7 +232,7 @@ export function capsFromModelItem(item) {
  * 拉取并缓存指定模型的官方能力。best-effort：任何失败静默忽略（回退注册表）。
  * @param {object} o { protocol, baseURL, apiKey, preset, models:[...], fetchImpl, timeoutMs }
  */
-export async function primeModelCaps({ protocol = 'openai', baseURL, apiKey, models = [], fetchImpl, timeoutMs = 8000, contextOnly = false } = {}) {
+export async function primeModelCaps({ protocol = 'openai', baseURL, apiKey, preset = '', models = [], fetchImpl, timeoutMs = 8000, contextOnly = false } = {}) {
   const want = (Array.isArray(models) ? models : [models]).map((m) => String(m || '').trim()).filter(Boolean)
   if (!baseURL || !apiKey || !want.length) return
   const f = fetchImpl || globalThis.fetch
@@ -214,7 +242,9 @@ export async function primeModelCaps({ protocol = 'openai', baseURL, apiKey, mod
   let url, headers
   if (protocol === 'anthropic') {
     url = `${base.replace(/\/v1\/?$/, '')}/v1/models`
-    headers = { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+    // MiMo 的 Anthropic 兼容端点认证头是 api-key；其余 Anthropic 兼容预设用 x-api-key。
+    const authKey = String(preset || '').toLowerCase() === 'mimo' ? 'api-key' : 'x-api-key'
+    headers = { [authKey]: apiKey, 'anthropic-version': '2023-06-01' }
   } else if (protocol === 'gemini') {
     const root = base.replace(/\/v1beta(?:\/openai)?\/?$/, '').replace(/\/v1beta\/?$/, '')
     url = `${root}/v1beta/models`
@@ -234,17 +264,24 @@ export async function primeModelCaps({ protocol = 'openai', baseURL, apiKey, mod
       : Array.isArray(data?.data) ? data.data
         : Array.isArray(data?.models) ? data.models
           : Array.isArray(data?.output?.models) ? data.output.models
-            : Array.isArray(data?.Response?.ModelSet) ? data.Response.ModelSet
-              : []
-    const norm = (s) => String(s || '').replace(/^models\//i, '')
-    const wantSet = new Set(want.map(norm))
+            : Array.isArray(data?.result?.models) ? data.result.models
+              : Array.isArray(data?.Response?.ModelSet) ? data.Response.ModelSet
+                : []
+    const norm = (s) => String(s || '').trim().replace(/^models\//i, '').toLowerCase()
+    const wantSet = new Set(want.map(norm).filter(Boolean))
     for (const item of arr) {
-      const rawId = item?.id || item?.model || item?.name || item?.ModelId || item?.model_name
-      const id = norm(rawId)
-      if (!id || !wantSet.has(id)) continue
+      // 不同网关主 id 字段不同；同时收集 canonical/别名，既用于匹配也用于回填缓存，
+      // 避免用户填 canonical_id（如 deepseek/deepseek-v4.1-flash-1017）时拿不到官方模态。
+      const ids = [...new Set([
+        item?.id, item?.model, item?.model_id, item?.modelId, item?.ModelId, item?.model_name,
+        item?.canonical_id, item?.canonicalId, item?.name,
+      ].map(norm).filter(Boolean))]
+      if (!ids.length || !ids.some((id) => wantSet.has(id))) continue
       const caps = contextOnly ? null : capsFromModelItem(item)
       const context = contextFromModelItem(item)
-      if (caps || context) _cache.set(id, { caps, context, at: Date.now() })
+      if (!caps && !context) continue
+      const at = Date.now()
+      for (const id of ids) _cache.set(id, { caps, context, at })
     }
   } catch { /* 忽略：回退内置注册表 / 本地上下文目录 / 配置覆盖 */ }
 }
