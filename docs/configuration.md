@@ -55,7 +55,7 @@
 | `llmModels` | `[]` | 模型清单 `[{ id, name, providerId, model, temperature, maxTokens, thinking, note }]`；`thinking/温度/maxTokens` 在被主对话链路使用时覆盖全局 |
 | `protocol` / `preset` / `baseURL` / `apiKey` / `model` | 镜像 | 上面引用的**解析结果**，加载时自动回填；勿手改，改厂商 Key / 换模型会自动跟随 |
 | `utilityModel` | 空 | 播报等旁路小模型（留空=沿用主模型）；可填任意已注册厂商的模型（运行时按注册表解析端点，不再局限主厂商） |
-| `fallbackModels` | `[]` | 回退模型**唯一真源**（主模型失败时按顺序尝试）：`[{ model, baseURL, apiKey, protocol }]`，每条独立端点/协议，**可跨厂商**（如主 DeepSeek、回退 GPT）。旧版扁平字段 `fallbackModel`/`fallbackBaseURL`/`fallbackApiKey`/`fallbackProtocol` 已废弃：启动时自动把有效条目迁移进数组并删除扁平键；Web/锅巴面板都只编辑数组 |
+| `fallbackModels` | `[]` | 回退模型**唯一真源**（主模型失败时按顺序尝试）：`[{ model, baseURL, apiKey, protocol, preset? }]`，每条独立端点/协议，**可跨厂商**（如主 DeepSeek、回退 GPT）。Web「基础 / 模型 → 回退模型链」支持从已登记模型一键带入厂商端点与 Key、上下调整尝试顺序。旧版扁平字段 `fallbackModel`/`fallbackBaseURL`/`fallbackApiKey`/`fallbackProtocol` 已废弃：启动时自动把有效条目迁移进数组并删除扁平键；Web/锅巴面板都只编辑数组 |
 | `maxTurns` | `200` | 单次对话工具调用轮次预算（面板上限已放宽到 1000；旧版面板上限 100 会把默认值静默截断） |
 | `temperature` | `0.2` | 采样温度 |
 | `maxTokens` | 空 | 单次回复最大 token（留空=厂商默认；Anthropic 默认 4096） |

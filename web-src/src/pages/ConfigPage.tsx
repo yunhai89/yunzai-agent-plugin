@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Bot, Boxes, Brain, CalendarClock, ChevronDown, ChevronRight, Cpu, Database, ExternalLink, FlaskConical,
+  Bot, Boxes, Brain, CalendarClock, ChevronDown, ChevronRight, ChevronUp, Cpu, Database, ExternalLink, FlaskConical,
   Globe2, KeyRound, Layers, ListChecks, MessageSquare, Plus, RefreshCw, Search, Send,
   ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, Wrench, X, Zap,
 } from 'lucide-react'
@@ -391,6 +391,7 @@ export function ConfigPage() {
   const mainModels = models.filter((m) => m.providerId === form.providerId)
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
   const [expandedModel, setExpandedModel] = useState<string | null>(null)
+  const [fallbackPick, setFallbackPick] = useState('')
   const modelOptions = useMemo<ModelOption[]>(() => {
     const seen = new Set<string>()
     const out: ModelOption[] = []
@@ -452,6 +453,58 @@ export function ConfigPage() {
     if (!ok) return
     if (expandedModel === m.id) setExpandedModel(null)
     field('llmModels', models.filter((_, i) => i !== idx))
+  }
+
+  /** 回退条目命中的已登记模型：按模型 ID 同名匹配，多条同名时再用 baseURL 消歧。 */
+  const fallbackModelRow = (fb: any) => {
+    const name = String(fb?.model || '').trim()
+    if (!name) return undefined
+    const sameName = models.filter((m) => String(m.model || '').trim() === name)
+    if (sameName.length <= 1) return sameName[0]
+    const baseURL = String(fb?.baseURL || '').trim()
+    return sameName.find((m) => String(providers.find((p) => p.id === m.providerId)?.baseURL || '').trim() === baseURL) || sameName[0]
+  }
+
+  /** 把已登记模型展开成回退条目所需的端点字段（运行时仍是独立 provider，不依赖主模型）。 */
+  const fallbackFromModel = (row: any) => {
+    const p = providers.find((x) => x.id === row?.providerId)
+    return {
+      model: String(row?.model || ''),
+      baseURL: String(p?.baseURL || ''),
+      apiKey: String(p?.apiKey || ''),
+      protocol: p?.protocol || 'openai',
+      preset: p?.preset || '',
+    }
+  }
+
+  const addFallback = (entry?: any) => {
+    field('fallbackModels', [...(form.fallbackModels || []), entry || { model: '', baseURL: '', apiKey: '', protocol: 'openai', preset: '' }])
+  }
+
+  const addFallbackFromModel = (rowId: string) => {
+    const row = models.find((m) => m.id === rowId)
+    if (row) addFallback(fallbackFromModel(row))
+  }
+
+  const setFallback = (i: number, patch: any) => {
+    const list = [...(form.fallbackModels || [])]
+    list[i] = { ...list[i], ...patch }
+    field('fallbackModels', list)
+  }
+
+  const setFallbackModel = (i: number, model: string, currentBaseURL = '') => {
+    const sameName = models.filter((m) => String(m.model || '').trim() === model)
+    const row = sameName.find((m) => String(providers.find((p) => p.id === m.providerId)?.baseURL || '').trim() === String(currentBaseURL || '').trim())
+      || (sameName.length === 1 ? sameName[0] : undefined)
+    setFallback(i, row ? fallbackFromModel(row) : { model })
+  }
+
+  const moveFallback = (i: number, delta: number) => {
+    const list = [...(form.fallbackModels || [])]
+    const j = i + delta
+    if (j < 0 || j >= list.length) return
+    ;[list[i], list[j]] = [list[j], list[i]]
+    field('fallbackModels', list)
   }
 
   const featureRows = [
@@ -591,17 +644,78 @@ export function ConfigPage() {
             当前生效：<span className="mono">{form.model || '—'}</span> · {mainProvider.protocol || 'openai'} · <span className="mono">{mainProvider.baseURL || '(未填接口地址)'}</span> · {mainProvider.apiKey ? 'Key 已填' : 'Key 未填'}
           </div>
         ) : <Note tone="amber">主模型未接入：先在「厂商配置」添加厂商，再到「模型列表」挂模型，最后在这里选择。</Note>}
-        <SubHead hint="失败时按顺序回退">回退模型链</SubHead>
-        <div className="mb-2 flex justify-end"><Button size="sm" variant="secondary" onClick={() => field('fallbackModels', [...(form.fallbackModels || []), { model: '', baseURL: '', apiKey: '', protocol: 'openai' }])} icon={<Plus size={12} />}>添加回退</Button></div>
-        {(form.fallbackModels || []).length === 0 ? <p className="pb-3 text-[11px] text-ink-3">没有回退模型。主模型失败时会直接报错。</p> : (form.fallbackModels || []).map((fb: any, i: number) => (
-          <div key={i} className="mb-2 grid grid-cols-1 gap-2 rounded-lg border border-line-soft bg-white/35 p-2.5 sm:grid-cols-[1fr_130px_1fr_1fr_auto]">
-            <ModelCombobox value={fb.model || ''} placeholder="模型 ID（可手输或选择）" localOptions={modelOptions} allowRemote={false} onChange={(v) => { const arr = [...form.fallbackModels]; arr[i] = { ...fb, model: v }; field('fallbackModels', arr) }} />
-            <Select value={fb.protocol || 'openai'} onChange={(e) => { const arr = [...form.fallbackModels]; arr[i] = { ...fb, protocol: e.target.value }; field('fallbackModels', arr) }}>{PROTOCOL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
-            <Input className="mono" value={fb.baseURL || ''} placeholder="baseURL" onChange={(e) => { const arr = [...form.fallbackModels]; arr[i] = { ...fb, baseURL: e.target.value }; field('fallbackModels', arr) }} />
-            <Input className="mono" type="password" value={fb.apiKey || ''} placeholder="apiKey" onChange={(e) => { const arr = [...form.fallbackModels]; arr[i] = { ...fb, apiKey: e.target.value }; field('fallbackModels', arr) }} />
-            <Button size="icon" variant="ghost" className="btn-sm hover:text-coral" onClick={() => field('fallbackModels', form.fallbackModels.filter((_: any, j: number) => j !== i))} aria-label="删除回退"><Trash2 size={12} /></Button>
+        <SubHead hint="主模型失败时按顺序尝试">回退模型链</SubHead>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] leading-relaxed text-ink-3">选择「模型列表」里已登记的模型会自动带入厂商、接口地址与 Key；未登记的可添加自定义端点。顺序即失败后的尝试顺序。</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label="从已登记模型添加回退"
+              className="w-[240px]"
+              value={fallbackPick}
+              disabled={models.length === 0}
+              onChange={(e) => {
+                const id = e.target.value
+                setFallbackPick('')
+                if (id) addFallbackFromModel(id)
+              }}
+            >
+              <option value="">{models.length ? '从已登记模型添加…' : '暂无已登记模型'}</option>
+              {models.map((m) => {
+                const p = providers.find((x) => x.id === m.providerId)
+                return <option key={m.id} value={m.id}>{m.name ? `${m.name} · ` : ''}{m.model || '（缺模型 ID）'}{p?.name ? `（${p.name}）` : ''}</option>
+              })}
+            </Select>
+            <Button size="sm" variant="secondary" onClick={() => addFallback()} icon={<Plus size={12} />}>添加自定义回退</Button>
           </div>
-        ))}
+        </div>
+        {(form.fallbackModels || []).length === 0 ? <p className="pb-3 text-[11px] text-ink-3">没有回退模型。主模型失败时会直接报错。</p> : (form.fallbackModels || []).map((fb: any, i: number) => {
+          const ref = fallbackModelRow(fb)
+          const refProvider = providers.find((p) => p.id === ref?.providerId)
+          const missingModel = !String(fb.model || '').trim()
+          const missingKey = !missingModel && !String(fb.apiKey || '').trim()
+          return (
+            <div key={i} className="mb-2 rounded-lg border border-line-soft bg-white/35 p-2.5">
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="mono text-[11px] font-semibold text-ink-2">#{i + 1}</span>
+                <Tag tone={refProvider ? 'jade' : 'neutral'}>{refProvider?.name || '自定义端点'}</Tag>
+                {missingModel && <Tag tone="coral">缺模型 ID</Tag>}
+                {missingKey && <Tag tone="amber">缺 API Key（不会生效）</Tag>}
+                <div className="ml-auto flex items-center gap-0.5">
+                  <Button size="icon" variant="ghost" className="btn-sm" disabled={i === 0} onClick={() => moveFallback(i, -1)} aria-label={`上移回退 #${i + 1}`}><ChevronUp size={13} /></Button>
+                  <Button size="icon" variant="ghost" className="btn-sm" disabled={i === (form.fallbackModels || []).length - 1} onClick={() => moveFallback(i, 1)} aria-label={`下移回退 #${i + 1}`}><ChevronDown size={13} /></Button>
+                  <Button size="icon" variant="ghost" className="btn-sm hover:text-coral" onClick={() => field('fallbackModels', form.fallbackModels.filter((_: any, j: number) => j !== i))} aria-label={`删除回退 #${i + 1}`}><Trash2 size={12} /></Button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Field label="引用已登记模型（可选）" className="sm:col-span-2" hint="选择后自动带入模型、协议、地址与 Key；之后仍可手动修改。">
+                  <Select value={ref?.id || ''} onChange={(e) => { const row = models.find((m) => m.id === e.target.value); if (row) setFallback(i, fallbackFromModel(row)) }}>
+                    <option value="">自定义 / 手动填写</option>
+                    {models.map((m) => {
+                      const p = providers.find((x) => x.id === m.providerId)
+                      return <option key={m.id} value={m.id}>{m.name ? `${m.name} · ` : ''}{m.model || '（缺模型 ID）'}{p?.name ? `（${p.name}）` : ''}</option>
+                    })}
+                  </Select>
+                </Field>
+                <Field label="模型 ID">
+                  <ModelCombobox value={fb.model || ''} placeholder="模型 ID（可手输或选择）" localOptions={modelOptions} allowRemote={false} onChange={(v) => setFallbackModel(i, v, fb.baseURL)} ariaLabel={`回退 #${i + 1} 模型 ID`} />
+                </Field>
+                <Field label="协议">
+                  <Select value={fb.protocol || 'openai'} onChange={(e) => setFallback(i, { protocol: e.target.value })}>{PROTOCOL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+                </Field>
+                <Field label="接口地址 baseURL">
+                  <Input className="mono" value={fb.baseURL || ''} placeholder="baseURL" onChange={(e) => setFallback(i, { baseURL: e.target.value })} />
+                </Field>
+                <Field label="API Key">
+                  <Input className="mono" type="password" value={fb.apiKey || ''} placeholder="apiKey" onChange={(e) => setFallback(i, { apiKey: e.target.value })} autoComplete="new-password" />
+                </Field>
+                <Field label="预设（可选）" hint="留空 = 按协议默认端点；选择预设可复用内置地址。">
+                  <Select value={fb.preset || ''} onChange={(e) => setFallback(i, { preset: e.target.value })}>{PRESET.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+                </Field>
+              </div>
+            </div>
+          )
+        })}
+
         {hasJev && (<>
         <SubHead hint="opt-in · 数据外发判断服务">Jev 判断模型</SubHead>
         <Note tone="amber">启用后，判断请求会发送到 Jev（TypeSafe）。未启用时所有判断回退规则。</Note>

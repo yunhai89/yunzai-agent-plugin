@@ -116,7 +116,7 @@ agent:
 
 - **只有这两个引用是真源**（`providerId` / `modelId`）；`protocol/preset/baseURL/apiKey/model` 是自动回填的只读镜像，手改会在下次加载被覆盖。
 - 老配置（只有五个扁平字段）首次加载**自动迁移**成厂商+模型条目，无需重配。
-- 主模型失败自动回退：`fallbackModels: [{ model, baseURL, apiKey, protocol }]`（可跨厂商；与主模型同协议或不同协议均可）。
+- 主模型失败自动回退：`fallbackModels: [{ model, baseURL, apiKey, protocol, preset? }]`（可跨厂商、可多条，顺序即尝试顺序；Web「基础 / 模型 → 回退模型链」可从已登记模型一键带入端点与 Key）。
 - 旁路小模型（播报/记忆抽取等）用 `utilityModel`；可跨厂商，留空=沿用主模型。
 - **Command Code**（`preset: commandcode`）：OpenAI + Anthropic 双兼容聚合网关，Key 在 [commandcode.ai/settings/keys](https://commandcode.ai/settings/keys) 生成；Claude 系列走 Anthropic 协议，其余走 OpenAI 协议。
 
