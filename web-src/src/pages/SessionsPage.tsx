@@ -37,7 +37,7 @@ export function SessionsPage() {
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
     if (!s) return list
-    return list.filter((c) => `${c.title || ''} ${c.preview || ''} ${convKey(c)} ${c.scopeUserId || ''}`.toLowerCase().includes(s))
+    return list.filter((c) => `${c.title || ''} ${c.preview || ''} ${convKey(c)}`.toLowerCase().includes(s))
   }, [list, q])
 
   const messages = (session.data?.messages || []) as Msg[]
@@ -56,7 +56,7 @@ export function SessionsPage() {
         <section className="panel flex max-h-[calc(100dvh-190px)] flex-col overflow-hidden xl:sticky xl:top-[76px]">
           <div className="border-b border-line-soft px-4 py-3">
             <div className="mb-2 flex items-center gap-2"><MessagesSquare size={15} className="text-lagoon" /><span className="section-title">对话列表</span></div>
-            <SearchInput value={q} onChange={setQ} placeholder="搜索标题 / 用户" />
+            <SearchInput value={q} onChange={setQ} placeholder="搜索标题 / 短会话 ID" />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {convs.loading && !convs.data ? <div className="space-y-2 p-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>

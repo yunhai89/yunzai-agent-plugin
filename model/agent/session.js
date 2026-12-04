@@ -5,12 +5,13 @@
  *  1. group:user 会话（原有）：按 group:user 隔离，滑动窗口 + TTL。
  *  2. 用户多对话（conversation，新增）：每用户可有多个并行对话（类似 ChatGPT 对话列表），
  *     各有 id、标题、历史；一个活跃指针。用于 #聊天列表 / #进入聊天 / #new。
+ *     新会话的 id 直接是独立短 ID（c+8），旧会话保留数字 id + 派生短 ID 兼容。
  *
  * 系统提示每轮重建（不存储）。
  */
 
 import { createKeyedLock } from './store/lock.js'
-import { shortConversationId } from './conversation-id.js'
+import { shortConversationId, isShortConversationId, randomShortConversationId } from './conversation-id.js'
 
 export class SessionStore {
   constructor({ kv, prefix = 'Yz:agent:sess:', window = 400, ttl = 86400, cacheMax = 500 } = {}) { // window=绝对安全上限（曾 20 每轮滑窗 bust 缓存）
@@ -184,6 +185,8 @@ export class SessionStore {
   }
 
   _convShortId(userId, groupId, convId) {
+    // 新会话的 id 本身就是短 ID；旧数字 id 继续确定性派生短 ID（展示/命令不变）。
+    if (isShortConversationId(convId)) return String(convId)
     return shortConversationId({
       scopeUserId: userId, scopeGroupId: groupId && groupId !== 'private' ? groupId : '', conversationId: convId,
     })
@@ -203,13 +206,20 @@ export class SessionStore {
   }
 
   async _createConversationLocked(userId, groupId, title) {
-    const id = await this._nextConvId(userId, groupId)
+    // 会话主 ID 直接使用独立短 ID（不再拼 group/user，也不再暴露内部自增序号）。
+    // 序号仅用于默认标题「对话 N」，保持用户可读。
+    const seq = await this._nextConvId(userId, groupId)
+    let id = randomShortConversationId()
+    for (let i = 0; i < 8; i++) {
+      if (!(await this.kv.get(this.convKey(userId, groupId, id)))) break
+      id = randomShortConversationId()
+    }
     const conv = {
       id,
-      shortId: this._convShortId(userId, groupId, id),
+      shortId: id,
       scopeUserId: String(userId),
       scopeGroupId: groupId && groupId !== 'private' ? String(groupId) : '',
-      title: title || `对话 ${id}`,
+      title: title || `对话 ${seq}`,
       messages: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -256,7 +266,7 @@ export class SessionStore {
         scopeGroupId: groupId && groupId !== 'private' ? String(groupId) : '',
       })
     }
-    return out.sort((a, b) => Number(a.id) - Number(b.id))
+    return out.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)))
   }
 
   /** 列出全局所有 scope 的全部对话（每条带 scopeUserId/scopeGroupId，供 web 会话回放全局视图；与概览"活跃对话"同源，避免依赖 memories 目录选 scope 导致两边数据不一致） */

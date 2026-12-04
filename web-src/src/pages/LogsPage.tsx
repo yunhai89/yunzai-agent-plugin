@@ -134,9 +134,8 @@ export function LogsPage() {
             {filesRes.loading && !filesRes.data ? <div className="space-y-2 p-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
               : files.length === 0 ? <EmptyState icon={<ScrollText />} title="暂无日志文件">产生对话后，devLog 会写入 data/logs/。</EmptyState>
                 : files.map((f) => (
-                  <button key={f.file} className={cn('mb-1 w-full rounded-lg px-3 py-2 text-left transition', file === f.file ? 'bg-white/75' : 'hover:bg-white/40')} onClick={() => { setFile(f.file); setExpanded({}) }}>
+                  <button key={f.file} className={cn('mb-1 w-full rounded-lg px-3 py-2 text-left transition', file === f.file ? 'bg-white/75' : 'hover:bg-white/40')} onClick={() => { setFile(f.file); setExpanded({}) }} title={f.file}>
                     <div className="text-[11.5px] font-medium">{f.label}</div>
-                    <div className="mono mt-0.5 truncate text-[9px] text-ink-3">{f.file}</div>
                   </button>
                 ))}
           </div>

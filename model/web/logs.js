@@ -2,12 +2,13 @@
  * devLog 解析与聚合（供 /api/logs、/api/overview 用）。
  *
  * devLog 文件（utils/DevLog.js）每事件写 JSON.stringify(obj, null, 2) + '\n'（缩进多行 JSON）。
- * 文件名：<gid>-<uid>-<convId>-<YYYYMMDDHHmmss>.log；私聊为 private-<uid>-<conv>-<ts>.log。
+ * 新文件名：<短会话ID>-<YYYYMMDDHHmmss>.log；旧文件兼容 <gid>-<uid>-<convId>-<YYYYMMDDHHmmss>.log。
  * 事件体 { level, time(ISO), event, traceId, ...payload }；12 种 event。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeUsage } from '../agent/messages.js'
+import { shortConversationId } from '../agent/conversation-id.js'
 
 /**
  * 解析 devLog 文本（含多个缩进 JSON 对象）→ LogEvent[]。
@@ -45,6 +46,7 @@ export function parseDevLog(text) {
 // （生产实测存在 `private-unknown-0-...`：私聊监听态/无用户上下文的会话）——曾用 (\d+) 匹配
 // 导致这类文件 ts=0：排序沉底 + 日期筛选恒 miss（筛「今天」提示无结果的根因）。
 const FILE_RE = /^(.+?)-([^-]+)-(\d+)-(\d{14})\.log$/
+const SHORT_FILE_RE = /^(c[0-9a-z]{8})-(\d{14})\.log$/
 
 function tsFromName(tsStr) {
   // YYYYMMDDHHmmss → ms
@@ -59,15 +61,31 @@ export function listLogFiles(dir) {
   const out = []
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith('.log')) continue
-    const m = name.match(FILE_RE)
     let label = name.replace(/\.log$/, '')
     let ts = 0
-    if (m) {
-      const [, gid, uid, , tsStr] = m
+    const short = name.match(SHORT_FILE_RE)
+    if (short) {
+      const [, sid, tsStr] = short
       ts = tsFromName(tsStr)
-      const gidLabel = gid === 'private' ? '私聊' : `群${gid}`
-      const dd = `${tsStr.slice(4, 6)}-${tsStr.slice(6, 8)} ${tsStr.slice(8, 10)}:${tsStr.slice(10, 12)}`
-      label = `${gidLabel} · ${uid} · ${dd}`
+      label = `会话 ${sid} · ${tsStr.slice(4, 6)}-${tsStr.slice(6, 8)} ${tsStr.slice(8, 10)}:${tsStr.slice(10, 12)}`
+    } else {
+      const m = name.match(FILE_RE)
+      if (m) {
+        const [, gid, uid, convId, tsStr] = m
+        ts = tsFromName(tsStr)
+        const gidLabel = gid === 'private' ? '私聊' : `群${gid}`
+        const dd = `${tsStr.slice(4, 6)}-${tsStr.slice(6, 8)} ${tsStr.slice(8, 10)}:${tsStr.slice(10, 12)}`
+        // 旧日志没有落盘短 ID：按旧三段身份确定性派生，Web 仍只展示短 ID（不露群+用户拼接）。
+        let sid = ''
+        try {
+          sid = shortConversationId({
+            scopeUserId: uid === 'unknown' ? '' : uid,
+            scopeGroupId: gid === 'private' ? '' : gid,
+            conversationId: convId,
+          })
+        } catch { /* 纯展示失败不阻塞 */ }
+        label = sid ? `会话 ${sid} · ${gidLabel} · ${dd}` : `${gidLabel} · ${uid} · ${dd}`
+      }
     }
     out.push({ file: name, label, ts })
   }

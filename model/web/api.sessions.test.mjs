@@ -8,7 +8,6 @@ import { buildApiRouter } from './api.js'
 import { errorMiddleware } from './response.js'
 import { SessionStore } from '../agent/session.js'
 import { memoryKv } from '../agent/store/kv.js'
-import { shortConversationId } from '../agent/conversation-id.js'
 
 let passed = 0, failed = 0
 const ok = (c, m) => { if (c) { passed++; console.log('  ✓', m) } else { failed++; console.error('  ✗ FAIL', m) } }
@@ -33,7 +32,7 @@ try {
     { role: 'user', content: '你好' },
     { role: 'assistant', content: '在的' },
   ])
-  const shortId = shortConversationId({ scopeUserId: user, scopeGroupId: '', conversationId: conv.id })
+  const shortId = conv.shortId || conv.id
 
   console.log('[短 ID 查询]')
   {

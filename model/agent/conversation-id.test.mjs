@@ -2,7 +2,7 @@
  * 会话短 ID：用户/Web 使用短 ID，内部仍保留完整 scope。
  * 运行：node model/agent/conversation-id.test.mjs
  */
-import { shortConversationId, isShortConversationId } from './conversation-id.js'
+import { shortConversationId, randomShortConversationId, isShortConversationId } from './conversation-id.js'
 import { SessionStore } from './session.js'
 import { memoryKv } from './store/kv.js'
 
@@ -22,13 +22,19 @@ console.log('[短 ID 生成]')
   ok(shortConversationId({ ...base, conversationId: '2' }) !== a, '不同对话不同 ID')
   ok(shortConversationId({ ...base, botId: '456' }) !== a, '不同 bot 不同 ID')
   ok(a.length < '1903797111:8DCD37C891FF0FDD5ADA545EE4AA06FA'.length, '明显短于官方 ID')
+  const r1 = randomShortConversationId()
+  const r2 = randomShortConversationId()
+  ok(isShortConversationId(r1) && isShortConversationId(r2), `随机短 ID 格式正确（${r1} / ${r2}）`)
+  ok(r1 !== r2, '随机短 ID 不重复')
 }
 
 console.log('\n[SessionStore 短 ID]')
 {
   const s = new SessionStore({ kv: memoryKv() })
   const c = await s.createConversation('u1', 'g1', '旧存储')
-  ok(/^c[0-9a-z]{8}$/.test(c.shortId), 'createConversation 返回 shortId')
+  ok(/^c[0-9a-z]{8}$/.test(c.id), 'createConversation 的 id 本身就是短 ID')
+  eq(c.shortId, c.id, 'shortId 与 id 一致（不再依赖 group/user 拼接）')
+  ok(!String(c.id).includes(':') && !String(c.id).includes('_'), '短 ID 不含身份分隔符（不是群号/用户拼接）')
   const list = await s.listConversations('u1', 'g1')
   eq(list[0].shortId, c.shortId, 'listConversations 带 shortId')
   const hit = await s.resolveConversationRef(c.shortId, { userId: 'u1', groupId: 'g1' })

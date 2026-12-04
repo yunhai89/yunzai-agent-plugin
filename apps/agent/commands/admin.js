@@ -59,10 +59,20 @@ export const adminCommands = {
     const gid = ctx.groupId || 'private', uid = ctx.scopeUserId
     const collected = []
     for (const conv of list) {
-      const prefix = `${gid}-${uid}-${conv.id}-`
-      let files = []
-      try { files = fs.readdirSync(devDir).filter((f) => f.startsWith(prefix) && f.endsWith('.log')) } catch { /* noop */ }
-      for (const f of files) collected.push({ conv, file: f })
+      const prefixes = [
+        conv.shortId ? `${conv.shortId}-` : null,
+        `${gid}-${uid}-${conv.id}-`,
+      ].filter(Boolean)
+      const seenFile = new Set()
+      for (const prefix of prefixes) {
+        let files = []
+        try { files = fs.readdirSync(devDir).filter((f) => f.startsWith(prefix) && f.endsWith('.log')) } catch { /* noop */ }
+        for (const f of files) {
+          if (seenFile.has(f)) continue
+          seenFile.add(f)
+          collected.push({ conv, file: f })
+        }
+      }
     }
     if (!collected.length) { await this.e.reply('未找到你的会话日志（可能尚未触发过 AI 或日志已关闭）。'); return true }
     // 合并成单个 .log 文本（零新依赖，必成功）；每段前加分隔头便于主人定位

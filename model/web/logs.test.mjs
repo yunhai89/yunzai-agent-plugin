@@ -183,6 +183,16 @@ await test('aggregateStats：已归一形态也必须区分观测/未观测（�
 })
 
 
+await test('listLogFiles：新短会话 ID 文件名不再暴露群号/用户', async () => {
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'weblogs-short-'))
+  fs.writeFileSync(path.join(T, 'cabc12345-20261225120000.log'), '')
+  const [f] = listLogFiles(T)
+  eq(f?.file, 'cabc12345-20261225120000.log', '短 ID 文件被识别')
+  ok(f?.label.includes('cabc12345'), `label 展示短会话 ID（实际 ${f?.label}）`)
+  ok(!f?.label.includes('群') && !f?.label.includes('用户'), 'label 不拼接群号/用户')
+  fs.rmSync(T, { recursive: true, force: true })
+})
+
 function fmt(d) { const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}` }
 function eq(a, b, m) { const s = JSON.stringify(a) === JSON.stringify(b); ok(s, `${m}${s ? '' : `（实际 ${JSON.stringify(a)}）`}`) }
 

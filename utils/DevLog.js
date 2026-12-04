@@ -7,9 +7,9 @@
  *   参数+状态+返回 / context 压缩 / 反思 / run_end / reply。
  *
  * 输出：**美化缩进 JSON**（人工可读，非 pino 单行 JSONL）。按【会话】分文件，位于
- *   <插件>/data/logs/<群号>-<用户>-<会话id>-<会话创建时间>.log
- *   （可用 agent.devLog.dir 改目录）。同一会话(conversation)的多轮 AI 请求（各带 uuidv4 traceId）
- *   追加到同一文件；scope 缺失（旧调用/异常）回退 dev-fallback.log。
+ *   <插件>/data/logs/<短会话ID>-<会话创建时间>.log
+ *   （旧会话/旧调用回退 <群号>-<用户>-<会话id>-<会话创建时间>.log；可用 agent.devLog.dir 改目录）。
+ *   同一会话(conversation)的多轮 AI 请求（各带 uuidv4 traceId）追加到同一文件；
  *   不截断——工具返回内容按用户要求完整记录（方便排错）。
  *
  * 实现：fs.appendFileSync 同步追加 JSON.stringify(obj, null, 2)（缩进多行）。
@@ -66,16 +66,22 @@ function fmtTime(ms) {
 }
 
 /**
- * scope → 日志文件名。<群号>-<用户>-<会话id>-<创建时间>.log
- * 与 #上报错误 的 glob 前缀（<群号>-<用户>-<会话id>-*.log）保持一致。
+ * scope → 日志文件名。
+ * 新会话：`<短会话ID>-<创建时间>.log`（不再拼群号/用户ID，Web 端直接展示短 ID）。
+ * 旧调用/旧会话没有 shortId 时保留 `<群号>-<用户>-<会话id>-<创建时间>.log` 兼容历史文件。
+ * 与 #上报错误 的前缀查找保持一致（两种前缀都会尝试）。
  */
-/** 文件名安全片段：QQ 官方机器人的 ID 含 ':'（`<self_id>:<openid>`），Windows 下是非法文件名字符 */
 function fileSafe(v) {
   const s = String(v ?? '').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '')
   return s.slice(0, 80)
 }
 
-export function devLogFilename({ gid, uid, convId, createdAt } = {}) {
+export function devLogFilename({ gid, uid, convId, shortId, createdAt } = {}) {
+  // 新会话 id 本身就是短 ID：日志文件只用短 ID，不再暴露「群号 + 用户」拼接。
+  // 旧会话（数字 id）继续沿用旧文件名，避免升级后同一会话的日志被拆成两个文件。
+  const isNewShort = /^c[0-9a-z]{8}$/i.test(String(convId || ''))
+  const short = isNewShort ? fileSafe(shortId || convId) : ''
+  if (short) return `${short}-${fmtTime(createdAt)}.log`
   // 数字 QQ 号/群号原样输出（历史文件名兼容）；官方机器人 openid 净化后拼入，避免 Windows 非法字符
   const g = fileSafe(gid || 'private') || 'private'
   const u = fileSafe(uid || 'unknown') || 'unknown'
@@ -88,7 +94,7 @@ export function devLogFilename({ gid, uid, convId, createdAt } = {}) {
  * @param {string} event 事件名（trigger/media/input/run_start/turn/tool/context_pressure/reflect/run_end/reply/...）
  * @param {object} data 任意结构数据（完整记录，不截断）
  * @param {string|null} traceId 本次 AI 调用的 traceId（串联整条链路）
- * @param {object|null} scope {gid,uid,convId,createdAt} —— 决定写哪个会话文件；缺则 dev-fallback.log
+ * @param {object|null} scope {gid,uid,convId,shortId,createdAt} —— 决定写哪个会话文件；缺则 dev-fallback.log
  * @param {object} [opts] { dir?:string, filename?:string } —— 覆盖目录/文件名（如伪人日志写独立目录、按日文件）
  */
 /** 应至少 warn 的异常停止原因（预算耗尽/循环停滞等——曾显示 info，控制台"看起来没报错"） */

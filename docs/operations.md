@@ -19,7 +19,7 @@
 | `KROKI_INTEGRATION` / `KROKI_ENDPOINT` | 真实 Kroki 容器集成测试开关与端点（默认跳过） |
 | `E2B_INTEGRATION` | E2B 真连接集成测试开关（默认跳过） |
 
-分级日志（`utils/Log.js`）：`mark`（里程碑）/ `info`（研究进度）/ `debug`（工具入参·每轮 token）/ `warn` / `error`。真正的全链路日志开关是 `agent.devLog.enable`（默认开，按会话分文件写 `data/logs/`）；`debug: true` 等价于强制开启 devLog（即使 `devLog.enable=false`），可在 Web 配置中心「基础设置」或锅巴直接勾选。开启后可看到 AI 每次调用工具的名称、入参、结果与每轮 token 用量，深度研究的迭代轮次与搜索词，便于排查。
+分级日志（`utils/Log.js`）：`mark`（里程碑）/ `info`（研究进度）/ `debug`（工具入参·每轮 token）/ `warn` / `error`。真正的全链路日志开关是 `agent.devLog.enable`（默认开，按会话分文件写 `data/logs/<短会话ID>-<时间>.log`，旧文件保留 `<群号>-<用户>-<会话id>-<时间>.log`）；`debug: true` 等价于强制开启 devLog（即使 `devLog.enable=false`），可在 Web 配置中心「基础设置」或锅巴直接勾选。开启后可看到 AI 每次调用工具的名称、入参、结果与每轮 token 用量，深度研究的迭代轮次与搜索词，便于排查。
 
 ### 🔍 SearXNG（自建免费搜索后端）安装
 
@@ -90,7 +90,7 @@ search:
 
 | 字段 | 含义 |
 | --- | --- |
-| `conv` | 会话内部 id（`#进入聊天` / `#new` 切换；用户侧展示短会话 ID，日志保留内部 id 便于对齐文件） |
+| `conv` | 会话 id（新会话即短会话 ID；旧会话保留内部数字 id，用户侧统一展示短 ID） |
 | `model` | 当前主模型 id |
 | `persona` | 当前人设 id（`default` = 内置默认身份） |
 | `vision` | 主模型视觉能力：`on` = 直发原图 / `off` = 走视觉子模型图转文 |

@@ -236,7 +236,7 @@ console.log('\n[6] 官方 ID 不产生非法落盘路径（scopeId / 日志文�
   const logs = seen.filter((p) => String(p).endsWith('.log'))
   ok(logs.length > 0, '确实写了会话日志（链路跑通）')
   ok(logs.every((p) => !String(p).includes(':')), `日志路径不含冒号（${logs.length} 个文件）`)
-  ok(logs.some((p) => /1024-U_OPENID/.test(String(p))), '日志文件名含净化后的官方 ID（可追溯）')
+  ok(logs.some((p) => /c[0-9a-z]{8}-\d{14}\.log$/.test(String(p))), '日志文件名使用短会话 ID（不拼群号/官方 openid）')
 }
 
 console.log(`\n通过 ${passed}，失败 ${failed}`)

@@ -88,7 +88,7 @@ export const chatCommands = {
     let __convMeta = null
     try { __convMeta = await rt.session.getConversationMeta(ctx.scopeUserId, ctx.groupId, ctx.conversationId) } catch { /* noop */ }
     ctx.conversationShortId = __convMeta?.shortId || null
-    ctx.devScope = { gid: ctx.groupId || 'private', uid: ctx.scopeUserId, convId: ctx.conversationId, createdAt: __convMeta?.createdAt || Date.now() }
+    ctx.devScope = { gid: ctx.groupId || 'private', uid: ctx.scopeUserId, convId: ctx.conversationId, shortId: ctx.conversationShortId || '', createdAt: __convMeta?.createdAt || Date.now() }
     devScope = ctx.devScope
     devLog('trigger', {
       user: ctx.userId, gid: ctx.groupId, isGroup: ctx.isGroup, scopeUserId: ctx.scopeUserId, scopeId: ctx.scopeId, conv: ctx.conversationId,
