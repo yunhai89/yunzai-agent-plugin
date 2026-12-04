@@ -142,20 +142,46 @@ export function contextFromModelItem(item) {
 }
 
 /**
+ * 归一 /models 的输入模态字段。不同厂商形状差异很大：
+ *  - OpenRouter / 通用：architecture.input_modalities = ['text','image']
+ *  - OpenCode：modalities = { input: ['text','image/jpeg',...], output: ['text'] }
+ *  - 部分网关：input_modalities 为逗号分隔字符串，或 { text:true, image:true } 对象
+ * @returns {string[]} 小写模态/ MIME 列表
+ */
+function normalizeInputModalities(item) {
+  const arch = (item.architecture && typeof item.architecture === 'object') ? item.architecture : {}
+  const raw = arch.input_modalities
+    ?? item.input_modalities
+    ?? item.modalities?.input
+    ?? (Array.isArray(item.modalities) ? item.modalities : null)
+  if (Array.isArray(raw)) return raw.map((x) => String(x || '').toLowerCase().trim()).filter(Boolean)
+  if (typeof raw === 'string') return raw.split(/[\s,]+/).map((x) => x.toLowerCase().trim()).filter(Boolean)
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw).filter(([, v]) => v === true || (typeof v === 'string' && v)).map(([k]) => k.toLowerCase())
+  }
+  return []
+}
+
+/** 模态列表 → 能力位：同时兼容 'image' 与 'image/jpeg' 两种写法。 */
+function capsFromInputModalities(inputs) {
+  const caps = {}
+  const has = (re) => inputs.some((x) => re.test(x))
+  if (has(/^image(?:\/|$)/)) caps.vision = true
+  if (has(/^audio(?:\/|$)/)) caps.audio = true
+  if (has(/^video(?:\/|$)/)) caps.video = true
+  if (has(/^(?:application\/pdf|pdf|file|document)(?:\/|$)/)) caps.file = true
+  return caps
+}
+
+/**
  * 解析 /models 单项 → 正向能力位（无信息返回 null）。
  * 支持 OpenRouter：architecture.input_modalities / supported_parameters；
- * 兼容通用：modalities / input_modalities / capabilities。
+ * 兼容 OpenCode：modalities.input（MIME 列表），以及通用 modalities / input_modalities / capabilities。
  */
 export function capsFromModelItem(item) {
   if (!item || typeof item !== 'object') return null
-  const caps = {}
+  const caps = { ...capsFromInputModalities(normalizeInputModalities(item)) }
   const arch = (item.architecture && typeof item.architecture === 'object') ? item.architecture : {}
-  const inputsRaw = arch.input_modalities || item.input_modalities || item.modalities
-  const inputs = Array.isArray(inputsRaw) ? inputsRaw.map((x) => String(x).toLowerCase()) : []
-  if (inputs.includes('image')) caps.vision = true
-  if (inputs.includes('file') || inputs.includes('pdf')) caps.file = true
-  if (inputs.includes('audio')) caps.audio = true
-  if (inputs.includes('video')) caps.video = true
 
   const c = item.capabilities
   if (c && typeof c === 'object') {

@@ -46,6 +46,8 @@ await test('capabilities：分层判定', async () => {
   eq(detectCapabilities({ protocol: 'openai', model: 'gpt-5-chat-latest' }).tools, true, 'gpt-5 -chat 变体仍走 gpt-5 规则（tools）')
   eq(detectCapabilities({ protocol: 'anthropic', model: 'claude-sonnet-4-5' }).caching, true, 'claude caching')
   eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-reasoner' }).thinking, true, 'deepseek-reasoner thinking')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4.1-flash' }).vision, true, 'deepseek-v4.1-flash vision（视觉理解版）')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4-pro' }).vision, false, 'deepseek-v4-pro 纯文本')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.5-pro' }).thinking, true, 'mimo thinking')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.6-pro' }).vision, true, 'mimo-v2.6-pro vision')
   eq(detectCapabilities({ protocol: 'openai', model: 'mimo-v2.6-pro' }).video, true, 'mimo-v2.6-pro video')
@@ -58,8 +60,8 @@ await test('capabilities：分层判定', async () => {
   // 思考能力：明写 false 的才算「知道」；泛化家族规则未表态 → 乐观假定 true（thinkingAssumed 标注）
   eq(detectCapabilities({ protocol: 'openai', model: 'gpt-4o' }).thinking, false, 'gpt-4o 明确声明不支持思考')
   eq(detectCapabilities({ protocol: 'openai', model: 'gpt-4o' }).thinkingAssumed, undefined, '明确声明无假定标记')
-  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4.1-flash' }).thinking, true, '新型号（泛化规则未表态）→ 乐观 thinking')
-  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v4.1-flash' }).thinkingAssumed, true, 'thinkingAssumed=true')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v5.0-experimental' }).thinking, true, '新型号（泛化规则未表态）→ 乐观 thinking')
+  eq(detectCapabilities({ protocol: 'openai', model: 'deepseek-v5.0-experimental' }).thinkingAssumed, true, 'thinkingAssumed=true')
   eq(detectCapabilities({ protocol: 'openai', model: 'totally-unknown-2027' }).thinking, true, '完全未知模型 → 乐观 thinking')
   // 配置覆盖最高
   eq(detectCapabilities({ protocol: 'openai', model: 'gpt-4o', caps: { vision: false } }).vision, false, 'config 覆盖 vision=false')
@@ -103,6 +105,16 @@ await test('caps-source：解析 OpenRouter 模态 + prime 后叠加', async () 
   eq(caps, { vision: true, audio: true, video: true, tools: true, thinking: true }, 'OpenRouter 模态 → caps')
   eq(capsFromModelItem({ id: 'x', object: 'model' }), null, '无模态字段 → null')
   eq(capsFromModelItem({ id: 'y', capabilities: { vision: true, function_calling: true } }), { vision: true, tools: true }, 'capabilities 对象')
+  // OpenCode /models 的形状：modalities.input 是 MIME 列表，不是 ['image'] 这种抽象模态。
+  eq(capsFromModelItem({
+    id: 'deepseek-v4.1-flash',
+    modalities: { input: ['text', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'], output: ['text'] },
+    capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'max'] } },
+  }), { vision: true, tools: true, thinking: true }, 'OpenCode modalities.input MIME → caps')
+  eq(capsFromModelItem({
+    id: 'mime-omni',
+    modalities: { input: ['text', 'image/jpeg', 'audio/wav', 'video/mp4', 'application/pdf'], output: ['text'] },
+  }), { vision: true, audio: true, video: true, file: true }, 'MIME 列表 → image/audio/video/file')
 
   clearApiCaps()
   const fakeFetch = async () => ({ ok: true, status: 200, async json() { return { data: [item] } } })
@@ -115,6 +127,15 @@ await test('caps-source：解析 OpenRouter 模态 + prime 后叠加', async () 
   eq(d.source, 'api', 'source=api')
   clearApiCaps()
   eq(getApiCaps('some-omni-model'), null, 'clear 后失效')
+
+  // OpenCode：/models 返回 modalities.input MIME 列表，prime 后主模型应直接判为可看图
+  clearApiCaps()
+  const ocItem = { id: 'oc-vision-model', modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] } }
+  const ocFetch = async () => ({ ok: true, status: 200, async json() { return { data: [ocItem] } } })
+  await primeModelCaps({ baseURL: 'https://opencode.ai/zen/go/v1', apiKey: 'k', models: ['oc-vision-model'], fetchImpl: ocFetch })
+  eq(getApiCaps('oc-vision-model')?.vision, true, 'OpenCode MIME 列表 prime 后 vision=true')
+  eq(detectCapabilities({ protocol: 'openai', model: 'oc-vision-model' }).vision, true, 'OpenCode 模型可原生看图')
+  clearApiCaps()
 })
 
 // ---------- 3. embed ----------

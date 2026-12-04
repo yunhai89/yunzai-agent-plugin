@@ -39,6 +39,8 @@ const REGISTRY = [
   // Claude
   { match: /claude-(opus|sonnet|haiku)/, caps: { vision: true, tools: true, thinking: true, caching: true, file: true } },
   // DeepSeek
+  // V4.1 Flash（2026-10-17）新增视觉理解；其余 V4 Pro / 旧版仍是纯文本，不能按家族一刀切开 vision。
+  { match: /deepseek-v4\.1-flash/, caps: { vision: true, tools: true, thinking: true, caching: true } },
   { match: /deepseek-r|deepseek-reasoner/, caps: { tools: true, thinking: true, caching: true } },
   { match: /deepseek/, caps: { tools: true, caching: true } },
   // Gemini
