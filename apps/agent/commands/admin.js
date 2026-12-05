@@ -363,7 +363,8 @@ export const adminCommands = {
   async agentsReload() {
     try {
       Config.reload()
-      invalidateRuntime()
+      // 显式 #agent重载 保持“立即重建”语义（会取消在途任务）；Web 保存配置走优雅热加载，不中断回答。
+      invalidateRuntime({ force: true })
       await getRuntime()
       await this.e.reply('✅ 已重载配置并重建运行时（model / tools / skills / mcp）')
     } catch (e) {

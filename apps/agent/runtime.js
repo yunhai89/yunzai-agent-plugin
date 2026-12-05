@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import Config from '../../utils/Config.js'
 import Log from '../../utils/Log.js'
-import { Agent, createProvider, createModelRouter, ToolRegistry, MemoryStore, createMemoryTool, makeRecallTool, ProfileStore, SessionStore, RecallStore, ScheduleStore, reminderSetTool, reminderListTool, reminderCancelTool, scheduleTaskTool, ConfirmStore, nodeScheduleAdapter, memoryKv, redisKv, noteTools, clarifyTool, checkInput, screenUntrusted, systemHardening, createPolicy, TaskStore, RuntimeScope, abortActiveRun, abortAllActiveRuns, ToolScheduler } from '../../model/agent/index.js'
+import { Agent, createProvider, createModelRouter, ToolRegistry, MemoryStore, createMemoryTool, makeRecallTool, ProfileStore, SessionStore, RecallStore, ScheduleStore, reminderSetTool, reminderListTool, reminderCancelTool, scheduleTaskTool, ConfirmStore, nodeScheduleAdapter, memoryKv, redisKv, noteTools, clarifyTool, checkInput, screenUntrusted, systemHardening, createPolicy, TaskStore, RuntimeScope, abortActiveRun, abortAllActiveRuns, activeRunCount, waitForNoActiveRuns, ToolScheduler } from '../../model/agent/index.js'
 import { presets as openaiPresets } from '../../model/openai/index.js'
 import { presets as anthropicPresets } from '../../model/anthropic/index.js'
 import { McpManager } from '../../model/mcp/index.js'
@@ -68,6 +68,8 @@ let _runtimePromise = null // in-flight buildRuntime()，并发安全：多调�
 let _runtimeFailed = null  // buildRuntime 失败原因缓存；非 null 则 getRuntime 直接抛、不再重试，避免每条消息刷屏重建
 let _runtimeGen = 0        // 运行时代际：invalidateRuntime 递增；在途构建据此丢弃旧配置结果，防止热重载后复活旧运行时
 let _closingPromise = null // 旧运行时 scope.close() 的在途 Promise：getRuntime 在重建前 await，避免旧资源与新运行时并存
+let _deferredReload = null // 配置热加载时若有在途任务：等其自然结束再 invalidate（不中断当前回答）
+let _deferredReloadToken = 0
 let _initErrLogged = false // 初始化失败日志限首（防每条消息重复打 ERRO）
 const _initFailNotified = new Set() // 已提示过"初始化失败"的用户(每用户仅提示一次，防刷屏)；runtime 重建时清
 
@@ -1317,7 +1319,35 @@ export const getRuntime = async () => {
 }
 
 /** 失效运行时单例（下一次 getRuntime 用新配置重建）。返回旧 scope 清理的 Promise（可等待）。 */
-export function invalidateRuntime() {
+export function invalidateRuntime({ force = false } = {}) {
+  // 默认优雅热重载：有在途 Agent run 时只登记“待失效”，让当前回答/任务自然跑完再重建。
+  // force=true 仅用于显式 #agent重载 / 进程关闭（会走 scope.close → abortAllActiveRuns）。
+  if (!force) {
+    let active = 0
+    try { active = activeRunCount() } catch { /* noop */ }
+    if (active > 0) {
+      if (_deferredReload) return _deferredReload.promise
+      const token = ++_deferredReloadToken
+      Log.info(`[runtime] 配置已变更：${active} 个在途任务，等待其结束后再重建（当前回答不中断）`)
+      const promise = (async () => {
+        try {
+          // 等待期间若又启动新 run，继续等下一批，确保真正空闲后再关旧资源。
+          while (activeRunCount() > 0) await waitForNoActiveRuns()
+        } catch (e) { Log.warn('[runtime] 等待在途任务结束失败', e?.message || e) }
+        if (token !== _deferredReloadToken) return // 已被 force / 新一轮热加载取代
+        _deferredReload = null
+        Log.info('[runtime] 在途任务已结束，按新配置重建运行时（下次对话生效）')
+        invalidateRuntime({ force: true })
+      })()
+      _deferredReload = { token, promise }
+      return promise
+    }
+  }
+  // 立即失效：取消尚未执行的延迟任务（若存在），避免旧回调迟到再次 invalidate。
+  if (_deferredReload) {
+    _deferredReloadToken++
+    _deferredReload = null
+  }
   const rt = _runtime
   _runtime = null
   _runtimePromise = null
@@ -1355,8 +1385,10 @@ export function invalidateRuntime() {
 // 热加载：配置文件变更 → 失效运行时单例，下次对话用新配置重建（无需重启框架）
 Config.onChange(() => {
   Log.setDebug(Config.get().debug === true)
+  let active = 0
+  try { active = activeRunCount() } catch { /* noop */ }
   invalidateRuntime()
-  Log.info(`[config] 配置已热加载，运行时将在下次对话重建（debug=${Config.get().debug === true ? 'on' : 'off'}）`)
+  if (!active) Log.info(`[config] 配置已热加载，运行时将在下次对话重建（debug=${Config.get().debug === true ? 'on' : 'off'}）`)
 })
 Config.startWatch() // 应用入口启动配置文件监听（不在 Config import 时启动，免得测试进程不退出）
 

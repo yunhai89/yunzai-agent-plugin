@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sqlite3 from 'sqlite3'
 import { TaskStore, scopeKeyOfCtx } from './task-store.js'
-import { Agent, abortActiveRun, abortAllActiveRuns } from './Agent.js'
+import { Agent, abortActiveRun, abortAllActiveRuns, activeRunCount, waitForNoActiveRuns } from './Agent.js'
 import { ToolRegistry } from './tools/registry.js'
 
 let passed = 0
@@ -456,6 +456,26 @@ await test('F14：abortAllActiveRuns 取消并等待在途 run', async () => {
   await p
   eq((await s.get('t')).phase, 'cancelled', 'run 已结算终态')
   await s.close()
+})
+
+await test('waitForNoActiveRuns：不取消在途 run，等其自然完成后归零', async () => {
+  let startedResolve
+  const started = new Promise((r) => { startedResolve = r })
+  const provider = {
+    async chat() {
+      startedResolve()
+      await new Promise((r) => setTimeout(r, 30))
+      return { content: '自然完成', finishReason: 'stop', usage: null }
+    },
+  }
+  const agent = new Agent({ provider, maxTurns: 2, reflect: 'off' })
+  const run = agent.run('等一下', { taskId: 'wait-run', ctx: { ...CTX, conversationId: null } })
+  await started
+  eq(activeRunCount(), 1, '等待前有 1 个在途 run')
+  await waitForNoActiveRuns()
+  eq(activeRunCount(), 0, '等待后归零（未被取消）')
+  const out = await run
+  eq(out.content, '自然完成', 'run 正常产出回复而不是 aborted')
 })
 
 await test('list 支持 offset：全库分页能找到「最新 500 条之外」的旧记录（clear-data 回归）', async () => {

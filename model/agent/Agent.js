@@ -96,6 +96,22 @@ export function abortActiveRun(taskId) {
 }
 export function isAgentRunActive(taskId) { return _activeRuns.has(taskId) }
 
+/** 当前在途 Agent run 数（热重载据此判断是否应先等在途任务收尾）。 */
+export function activeRunCount() { return _activeRuns.size }
+
+/**
+ * 等待所有在途 Agent run 自然结束（不取消）。用于配置热加载：当前回答/任务继续跑完，
+ * 结束后再重建运行时，避免保存配置把正在生成的回复打断。
+ * 若等待期间又启动了新 run，会继续等下一批，直到调用时刻之后没有在途任务。
+ */
+export async function waitForNoActiveRuns() {
+  while (_activeRuns.size) {
+    const handles = [..._activeRuns.values()]
+    await Promise.allSettled(handles.map((h) => h.done))
+  }
+  return 0
+}
+
 /** F14：中止并等待所有在途 run 结算（热重载/关闭时先于关库调用）。 */
 export async function abortAllActiveRuns() {
   const handles = [..._activeRuns.values()]
