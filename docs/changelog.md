@@ -9,6 +9,14 @@
 > 「火萤这种生物很神奇吧？它们或许会扑向火烛，或许会突然老化。但在那之前的每一个夜晚，它们的光芒会比星星更耀眼。」
 > —— 流萤 ·《崩坏：星穹铁道》角色PV「壳中萤火」
 
+## 🚧 未发布（2026-12-05）
+
+- **配置热加载不中断回答**：Web / 锅巴 / `config.yaml` 保存后，若当前有 Agent 回答、定时任务或子代理在跑，会先等待这些在途任务自然结束，再回收旧运行时并按新配置重建，不再出现 `Request aborted by caller` / 回复被取消；`#agent重载` 仍保持强制立即重建。
+- **搜索质量与自动收敛**：`assessSearchQuality` 升级为来源域名多样性、摘要/标题深度、查询词命中（标题加权）、重复 URL/标题等多维评分；自动模式先跑首选源，质量不达标时并行扩源并收敛到达标源；显式 `engines` 只合并达标源、排除弱源，并返回 `qualityInfo` / `qualityByQuery` / 弱源列表与可换源。工具描述、搜索纪律与配置文档同步更新。
+- **会话短 ID**：新会话主 ID 直接使用独立 `c+8` 短 ID，不再用「群号 + 用户 ID + 序号」拼接；旧数字会话 ID 继续兼容。Web 会话回放、日志时间线统一展示短 ID，新日志文件名为 `<短会话ID>-<时间>.log`，旧日志文件保持可读。
+- **多提供商多模态判定**：修复 OpenCode `/models` 的 `modalities.input` MIME 列表（`image/jpeg` 等）未被识别为视觉能力；兼容 Anthropic `capabilities.pdf_input`、OpenRouter 旧版 `architecture.modality`、canonical_id / 大小写 / 厂商前缀；补齐 OpenCode、Command Code、豆包、GLM、Qwen、MiniMax、Grok、Gemini 3/4 等当前多模态模型兜底，并保留纯文本模型防误标。
+- **Web 回退模型链**：基础配置支持从已登记模型直接添加回退，自动带入厂商、协议、baseURL、API Key 与预设；支持上下调整尝试顺序、缺失模型/Key 提示和自定义端点，运行时继续读取 `agent.fallbackModels[]`。
+
 ## 🧾 最近版本
 
 | 版本 | 内容 |
