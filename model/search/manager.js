@@ -78,9 +78,8 @@ const COOLDOWN_MS = {
   invalid: 0,
 }
 
-const QUALITY_GATED = new Set(['bing', 'ddg', 'anysearch', 'searxng'])
-const QUERY_STOP = /[\s，。！？、,.!?:：;；()（）\[\]【】"'“”‘’/\\|-]+/
 const MAX_EXPLICIT_ENGINES = 4
+const QUERY_STOP = /[\s，。！？、,.!?:：;；()（）\[\]【】"'“”‘’/\\|-]+/
 
 /** 归一显式搜索源列表：小写、去重、去 auto/空值、最多 4 个 */
 export function normalizeEngineList(v) {
@@ -110,50 +109,106 @@ function queryTokens(q) {
 }
 
 /**
- * 结果质量评估：只用于自动模式下的免费 HTML/聚合引擎。
- * Bing 在中文长查询上经常把词拆成单字，返回字典/首页等泛结果；只要质量分低就继续试下一个引擎。
+ * 结果质量评估：结果覆盖度、来源多样性、摘要深度、查询词命中与重复度。
+ * 不只看“条数”：同一站点灌水、标题党、只返回词典/首页等泛结果，即使条数多也会被压低。
+ * 返回 score + poor + reason + signals，供自动换源/并行收敛与模型侧的“结果是否可信”判断共用。
  */
 export function assessSearchQuality(provider, result, query = '') {
   const results = Array.isArray(result?.results) ? result.results : []
-  if (result?.answer) return { score: 100, poor: false, reason: null }
-  if (!results.length) return { score: 0, poor: true, reason: 'empty' }
+  if (result?.answer) {
+    return {
+      score: 100, poor: false, reason: null,
+      signals: { answer: true, resultCount: results.length, uniqueUrls: 0, domains: 0, snippetAvg: 0, titleAvg: 0, tokenCount: 0, titleHits: 0, bodyHits: 0, overlap: 1, duplicateRatio: 0 },
+    }
+  }
+  if (!results.length) {
+    return {
+      score: 0, poor: true, reason: 'empty',
+      signals: { answer: false, resultCount: 0, uniqueUrls: 0, domains: 0, snippetAvg: 0, titleAvg: 0, tokenCount: queryTokens(query).length, titleHits: 0, bodyHits: 0, overlap: 0, duplicateRatio: 0 },
+    }
+  }
   const domains = new Set()
+  const urls = new Set()
+  const titles = new Set()
   let snippetChars = 0
   let titleChars = 0
-  const text = []
+  const titleText = []
+  const bodyText = []
+  const normUrl = (u) => String(u || '').trim().toLowerCase().replace(/#.*$/, '').replace(/\/+$/, '')
   for (const r of results) {
-    const host = hostOf(r?.url)
+    const host = hostOf(r?.url).replace(/^www\./, '')
     if (host) domains.add(host)
-    const title = String(r?.title || '')
+    const key = normUrl(r?.url)
+    if (key) urls.add(key)
+    const title = String(r?.title || '').trim()
+    if (title) titles.add(title.toLowerCase())
     const body = String(r?.content || r?.snippet || '')
     titleChars += title.length
     snippetChars += body.length
-    text.push(`${title} ${body}`.toLowerCase())
+    titleText.push(title.toLowerCase())
+    bodyText.push(`${title} ${body}`.toLowerCase())
   }
-  const hay = text.join('\n')
+  const titleHay = titleText.join('\n')
+  const bodyHay = bodyText.join('\n')
   const toks = queryTokens(query)
-  const hit = toks.filter((t) => hay.includes(t)).length
-  const overlap = toks.length ? hit / toks.length : 1
-  const requiredHits = toks.length >= 4 ? Math.min(3, Math.ceil(toks.length * 0.4)) : 1
-  const score = Math.round(
-    Math.min(1, results.length / 5) * 30 +
-    Math.min(1, domains.size / 3) * 25 +
-    Math.min(1, (snippetChars / results.length) / 50) * 20 +
-    overlap * 25,
-  )
+  const titleHits = toks.filter((t) => titleHay.includes(t)).length
+  const bodyHits = toks.filter((t) => bodyHay.includes(t)).length
+  const titleOverlap = toks.length ? titleHits / toks.length : 1
+  const bodyOverlap = toks.length ? bodyHits / toks.length : 1
+  // 标题命中权重更高：只在内文里偶然出现查询词，不等于结果回答了问题。
+  const overlap = (titleOverlap * 0.6) + (bodyOverlap * 0.4)
+  const uniqueCount = urls.size || results.length
+  const duplicateRatio = results.length > 1 ? Math.max(0, 1 - uniqueCount / results.length) : 0
+  const duplicateTitleRatio = results.length > 1 ? Math.max(0, 1 - titles.size / results.length) : 0
+  const snippetAvg = snippetChars / results.length
+  const titleAvg = titleChars / results.length
+  const countScore = Math.min(1, uniqueCount / 5) * 25
+  const diversityScore = Math.min(1, domains.size / 3) * 25
+  const depthScore = Math.min(1, snippetAvg / 120) * 20
+  const titleScore = Math.min(1, titleAvg / 40) * 10
+  const overlapScore = overlap * 20
+  const duplicatePenalty = Math.min(10, duplicateRatio * 10 + duplicateTitleRatio * 5)
+
+  let score = countScore + diversityScore + depthScore + titleScore + overlapScore - duplicatePenalty
+  score = Math.max(0, Math.min(100, Math.round(score)))
+
   const reasons = []
-  if (results.length < 3) reasons.push(`only_${results.length}_results`)
+  if (uniqueCount < 3) reasons.push(`only_${uniqueCount}_results`)
   if (domains.size < 2) reasons.push('single_domain')
-  if (snippetChars / results.length < 12) reasons.push('thin_snippets')
-  if (titleChars / results.length < 6) reasons.push('short_titles')
-  if (toks.length && overlap === 0) reasons.push('no_query_overlap')
-  if (requiredHits > 1 && hit < requiredHits) reasons.push('weak_query_overlap')
-  const gated = QUALITY_GATED.has(String(provider || '').toLowerCase())
-  const hardPoor = (toks.length >= 2 && hit < requiredHits)
-    || domains.size < 2
-    || ((snippetChars / results.length) < 12 && overlap < 0.2)
+  if (snippetAvg < 12) reasons.push('thin_snippets')
+  if (titleAvg < 6) reasons.push('short_titles')
+  if (toks.length && bodyHits === 0) reasons.push('no_query_overlap')
+  else if (toks.length >= 2 && overlap < 0.25) reasons.push('weak_query_overlap')
+  if (duplicateRatio > 0.25) reasons.push('duplicate_results')
+  else if (duplicateTitleRatio > 0.5) reasons.push('duplicate_titles')
+
+  // 质量差不是“分数低”这么简单：单站、无查询命中、薄摘要、重复灌水都直接判定为差。
+  // 单站但有多条深度且命中查询的结果不直接判死（官方文档/单一权威源是合理场景）。
+  const hardPoor = (!urls.size)
+    || (domains.size < 2 && (uniqueCount < 3 || overlap < 0.35))
+    || (toks.length >= 2 && bodyHits === 0)
+    || (snippetAvg < 12 && overlap < 0.25)
+    || duplicateRatio > 0.35
+    || duplicateTitleRatio > 0.65
   const finalScore = hardPoor && score >= 45 ? 39 : score
-  return { score: finalScore, poor: gated && (finalScore < 45 || hardPoor), reason: reasons.join(',') || (finalScore < 45 ? `score_${finalScore}` : null) }
+  return {
+    score: finalScore,
+    poor: finalScore < 45 || hardPoor,
+    reason: reasons.join(',') || (finalScore < 45 ? `score_${finalScore}` : null),
+    signals: {
+      answer: false,
+      resultCount: results.length,
+      uniqueUrls: uniqueCount,
+      domains: domains.size,
+      snippetAvg: Math.round(snippetAvg),
+      titleAvg: Math.round(titleAvg),
+      tokenCount: toks.length,
+      titleHits,
+      bodyHits,
+      overlap: Number(overlap.toFixed(2)),
+      duplicateRatio: Number(duplicateRatio.toFixed(2)),
+    },
+  }
 }
 
 function hostOf(url) {
@@ -272,6 +327,73 @@ export class SearchManager {
     })
   }
 
+  /**
+   * 单源候选：搜索 → 过滤 → 质量评估（自动模式下低质量视为未命中，继续收敛）。
+   * 返回结构化 outcome，由 search() 统一记录 attempts/errors，避免并行批次互相覆盖。
+   */
+  async _runCandidate(name, q, providerOptions, { gateQuality = true } = {}) {
+    const p = this.providers.find((x) => x.name === name)
+    if (!p || (p.available && !p.available())) return { name, kind: 'skip' }
+    if (this._cooling(name)) {
+      return {
+        name, kind: 'cooldown', error: 'cooling down',
+        attempt: { name, ok: false, cooling: true, error: 'cooling down' },
+      }
+    }
+    const finish = (result, results, quality, retried = false) => {
+      if (gateQuality && quality.poor) {
+        return {
+          name, kind: 'poor', tried: true, result: { ...result, results, provider: result.provider || name }, quality,
+          error: `poor quality (${quality.reason || `score_${quality.score}`})`,
+          attempt: {
+            name, ok: false, ...(retried ? { retried: true } : {}), poor: true,
+            count: results.length, quality: quality.score,
+            error: quality.reason || `score_${quality.score}`,
+          },
+          logWarn: `[search] ${name} 结果质量差 (${quality.score})：${quality.reason || '-'}，继续收敛其它源`,
+        }
+      }
+      this._cool.delete(name)
+      return {
+        name, kind: 'good', tried: true, result: { ...result, results, provider: result.provider || name }, quality,
+        attempt: { name, ok: true, ...(retried ? { retried: true } : {}), count: results.length, quality: quality.score },
+      }
+    }
+    try {
+      const result = await p.search(q, providerOptions)
+      if (!result) return { name, kind: 'skip', tried: true }
+      const results = this._filter(result.results, providerOptions)
+      if (!result.answer && !results.length) {
+        return {
+          name, kind: 'empty', tried: true, result: { ...result, results: [] },
+          attempt: { name, ok: false, count: 0, error: 'empty' },
+        }
+      }
+      const quality = assessSearchQuality(name, { ...result, results }, q)
+      return finish(result, results, quality)
+    } catch (e) {
+      const cls = classifyFailure(e)
+      if (cls === 'transient') {
+        try {
+          const r2 = await p.search(q, providerOptions)
+          if (r2?.results?.length || r2?.answer) {
+            const results2 = this._filter(r2.results, providerOptions)
+            const quality2 = assessSearchQuality(name, { ...r2, results: results2 }, q)
+            return finish(r2, results2, quality2, true)
+          }
+        } catch (e2) {
+          this.logger('warn', `[search] ${name} retry failed: ${e2?.message || e2}`)
+        }
+      }
+      this.logger('warn', `[search] ${name} failed (${cls}): ${e?.message || e}`)
+      this._markCooldown(name, cls)
+      return {
+        name, kind: 'fail', tried: true, error: e?.message || String(e), errorClass: cls,
+        attempt: { name, ok: false, error: e?.message || String(e), errorClass: cls },
+      }
+    }
+  }
+
   async search(query, opts = {}) {
     const q = String(query || '').trim()
     if (!q) throw new Error('缺少查询词')
@@ -281,97 +403,78 @@ export class SearchManager {
       if (hit && Date.now() - hit.at < this.cacheMs) return hit.value
     }
     const order = this._order(q, opts)
-    const errors = []
-    const tried = []
-    const attempts = []
-    let firstEmpty = null
-    let bestPoor = null
-    const explicit = String(opts.engine || this.engine || 'auto').toLowerCase()
-    const qualityGate = explicit === 'auto'
+    const requestedEngine = String(opts.engine || '').toLowerCase()
+    // 调用方显式指定 engine 时尊重选择；未显式指定时（包括配置了首选 engine）仍做质量收敛。
+    const auto = requestedEngine ? requestedEngine === 'auto' : true
     const providerOptions = this._providerOptions(opts)
+    const state = { errors: [], tried: [], attempts: [], firstEmpty: null, bestPoor: null }
+    let winner = null
+    let cursor = 0
+    let waveSize = 1
 
-    for (const name of order) {
-      const p = this.providers.find((x) => x.name === name)
-      if (!p || (p.available && !p.available())) continue
-      if (this._cooling(name)) {
-        errors.push(`${name}: cooling down`)
-        attempts.push({ name, ok: false, cooling: true, error: 'cooling down' })
-        continue
-      }
-      tried.push(name)
-      try {
-        const result = await p.search(q, providerOptions)
-        if (!result) continue
-        const results = this._filter(result.results, providerOptions)
-        if (!result.answer && !results.length) {
-          attempts.push({ name, ok: false, count: 0, error: 'empty' })
-          if (!firstEmpty) firstEmpty = { ...result, results: [], sources: tried.slice() }
-          continue
+    const consume = (o) => {
+      if (!o) return
+      if (o.tried) state.tried.push(o.name)
+      if (o.error) state.errors.push(`${o.name}: ${o.error}`)
+      if (o.attempt) state.attempts.push(o.attempt)
+      if (o.logWarn) this.logger('warn', o.logWarn)
+      if (o.kind === 'good') {
+        this.logger('debug', `[search] ${o.name} ok count=${o.result?.results?.length || 0} quality=${o.quality?.score}`)
+      } else if (o.kind === 'poor') {
+        if (!state.bestPoor || o.quality.score > state.bestPoor.score) {
+          state.bestPoor = { score: o.quality.score, value: o.result, quality: o.quality }
         }
-        const quality = assessSearchQuality(name, { ...result, results }, q)
-        if (qualityGate && quality.poor) {
-          const poor = { ...result, results, provider: result.provider || name }
-          if (!bestPoor || quality.score > bestPoor.score) bestPoor = { score: quality.score, value: poor }
-          errors.push(`${name}: poor quality (${quality.reason || `score_${quality.score}`})`)
-          attempts.push({ name, ok: false, poor: true, count: results.length, quality: quality.score, error: quality.reason || `score_${quality.score}` })
-          this.logger('warn', `[search] ${name} 结果质量差 (${quality.score})：${quality.reason || '-'}，继续尝试下一个引擎`)
-          continue
-        }
-        this._cool.delete(name)
-        attempts.push({ name, ok: true, count: results.length, quality: quality.score })
-        this.logger('debug', `[search] ${name} ok count=${results.length} quality=${quality.score}`)
-        const note = errors.length ? `Note: ${errors.slice(-3).join('; ')}; using ${name}.` : undefined
-        const out = {
-          ...result, results, provider: result.provider || name,
-          quality: quality.score, providers: attempts, available_engines: this.retryableProviders,
-          ...(note ? { note } : {}),
-        }
-        if (this.cacheMs) this._cache.set(key, { at: Date.now(), value: out })
-        if (this._cache.size > 100) this._cache.delete(this._cache.keys().next().value)
-        return out
-      } catch (e) {
-        const cls = classifyFailure(e)
-        this.logger('warn', `[search] ${name} failed (${cls}): ${e?.message || e}`)
-        if (cls === 'transient') {
-          try {
-            const r2 = await p.search(q, providerOptions)
-            if (r2?.results?.length || r2?.answer) {
-              this._cool.delete(name)
-              const results2 = this._filter(r2.results, providerOptions)
-              const quality2 = assessSearchQuality(name, { ...r2, results: results2 }, q)
-              attempts.push({ name, ok: true, retried: true, count: results2.length, quality: quality2.score })
-              const out = {
-                ...r2, results: results2, provider: r2.provider || name,
-                quality: quality2.score, providers: attempts, available_engines: this.retryableProviders,
-              }
-              if (this.cacheMs) this._cache.set(key, { at: Date.now(), value: out })
-              return out
-            }
-          } catch (e2) {
-            this.logger('warn', `[search] ${name} retry failed: ${e2?.message || e2}`)
-          }
-        }
-        this._markCooldown(name, cls)
-        errors.push(`${name}: ${e?.message || e}`)
-        attempts.push({ name, ok: false, error: e?.message || String(e), errorClass: cls })
+      } else if (o.kind === 'empty' && !state.firstEmpty) {
+        state.firstEmpty = { ...o.result, results: [], sources: state.tried.slice() }
       }
     }
 
-    if (bestPoor) {
-      const note = `Note: 所有可用引擎结果质量偏低；已返回最佳结果（${errors.slice(-5).join('; ')}）。结果不理想时可换 engine/engines 重搜。`
+    // 自动模式：先跑 1 个源；质量不达标时扩到 2 个并行源，继续不达标再下一批。
+    // 一旦出现质量达标的源就收敛（同批多个达标取质量最高）；显式 engine 则尊重调用方，不因质量差自动换源。
+    while (cursor < order.length && !winner) {
+      const take = auto ? waveSize : 1
+      const wave = order.slice(cursor, cursor + take)
+      cursor += wave.length
+      const outcomes = await Promise.all(wave.map((name) => this._runCandidate(name, q, providerOptions, { gateQuality: auto })))
+      for (const o of outcomes) consume(o)
+      const good = outcomes.filter((o) => o.kind === 'good')
+      if (good.length) winner = good.sort((a, b) => (b.quality?.score || 0) - (a.quality?.score || 0))[0]
+      if (auto && !winner) waveSize = 2
+    }
+
+    if (winner) {
+      const note = state.errors.length ? `Note: ${state.errors.slice(-3).join('; ')}; using ${winner.name}.` : undefined
+      const out = {
+        ...winner.result,
+        results: winner.result.results || [],
+        provider: winner.result.provider || winner.name,
+        quality: winner.quality.score,
+        qualityInfo: winner.quality,
+        providers: state.attempts,
+        available_engines: this.retryableProviders,
+        ...(note ? { note } : {}),
+      }
+      if (this.cacheMs) this._cache.set(key, { at: Date.now(), value: out })
+      if (this._cache.size > 100) this._cache.delete(this._cache.keys().next().value)
+      return out
+    }
+
+    if (state.bestPoor) {
+      const note = `Note: 所有可用引擎结果质量偏低；已返回最佳结果（${state.errors.slice(-5).join('; ')}）。结果不理想时可换 engine/engines 重搜。`
       return {
-        ...bestPoor.value, sources: tried, note, quality: bestPoor.score,
-        providers: attempts, available_engines: this.retryableProviders,
+        ...state.bestPoor.value, sources: state.tried, note, quality: state.bestPoor.score,
+        qualityInfo: state.bestPoor.quality,
+        providers: state.attempts, available_engines: this.retryableProviders,
       }
     }
-    if (firstEmpty) {
-      return { ...firstEmpty, sources: tried, providers: attempts, available_engines: this.retryableProviders }
+    if (state.firstEmpty) {
+      return { ...state.firstEmpty, sources: state.tried, providers: state.attempts, available_engines: this.retryableProviders }
     }
-    if (!tried.length) {
-      throw Object.assign(new Error('无可用搜索源'), { code: 'search_unavailable', attempts, alternatives: this.retryableProviders })
+    if (!state.tried.length) {
+      throw Object.assign(new Error('无可用搜索源'), { code: 'search_unavailable', attempts: state.attempts, alternatives: this.retryableProviders })
     }
-    throw Object.assign(new Error(`所有搜索源均失败 → ${errors.join('；')}`), {
-      code: 'search_unavailable', attempts, alternatives: this.retryableProviders,
+    throw Object.assign(new Error(`所有搜索源均失败 → ${state.errors.join('；')}`), {
+      code: 'search_unavailable', attempts: state.attempts, alternatives: this.retryableProviders,
     })
   }
 
@@ -399,34 +502,41 @@ export class SearchManager {
         const ok = !!(result?.answer || count)
         this._cool.delete(name)
         return {
-          name, ok, count, quality: quality.score,
+          name, ok, count, quality: quality.score, qualityInfo: quality,
           result: { ...(result || {}), results, provider: result?.provider || name },
           ...(ok ? {} : { error: 'empty' }),
         }
       } catch (e) {
         const cls = classifyFailure(e)
         this._markCooldown(name, cls)
-        return { name, ok: false, count: 0, quality: null, error: e?.message || String(e), errorClass: cls }
+        return { name, ok: false, count: 0, quality: null, qualityInfo: null, error: e?.message || String(e), errorClass: cls }
       }
     }))
-    const items = settled.map((s) => (s.ok
+    const okItems = settled.filter((s) => s.ok)
+    // 质量收敛：有达标源时只合并达标源；全部未达标才退回合并所有可用源（至少给出最佳努力结果）。
+    const goodItems = okItems.filter((s) => !s.qualityInfo?.poor)
+    const chosen = goodItems.length ? goodItems : okItems
+    const items = settled.map((s) => (s.ok && chosen.includes(s)
       ? { query: q, result: s.result }
-      : { query: q, error: `${s.name}: ${s.error || '无结果'}` }))
+      : s.ok ? null : { query: q, error: `${s.name}: ${s.error || '无结果'}` })).filter(Boolean)
     const merged = mergeSearchResults(items, {
       maxResults: Math.min(Math.max(Number(opts.max_results) || 8, 8), 20),
     })
-    const okItems = settled.filter((s) => s.ok)
     const providers = settled.map((s) => ({
       name: s.name, ok: s.ok, count: s.count,
       quality: s.quality,
+      ...(s.qualityInfo?.poor ? { poor: true } : {}),
       ...(s.ok ? {} : { error: s.error || 'empty', ...(s.errorClass ? { errorClass: s.errorClass } : {}) }),
     }))
     const failed = providers.filter((p) => !p.ok).map((p) => p.name)
-    this.logger('debug', `[search] engines ${names.join('/')} → ${providers.map((p) => `${p.name}:${p.ok ? `${p.count}条/q${p.quality}` : `失败(${p.error || 'empty'})`}`).join(' ')}`)
+    const best = chosen.reduce((acc, s) => ((s.quality || 0) > (acc?.quality || 0) ? s : acc), null)
+    this.logger('debug', `[search] engines ${names.join('/')} → ${providers.map((p) => `${p.name}:${p.ok ? `${p.count}条/q${p.quality}${p.poor ? '·差' : ''}` : `失败(${p.error || 'empty'})`}`).join(' ')}`)
     return {
       ...merged,
-      provider: okItems.length === 1 ? okItems[0].name : 'multi',
-      quality: okItems.length ? Math.max(...okItems.map((s) => Number(s.quality) || 0)) : 0,
+      provider: chosen.length === 1 ? chosen[0].name : 'multi',
+      quality: best?.quality ?? 0,
+      ...(best?.qualityInfo ? { qualityInfo: best.qualityInfo } : {}),
+      ...(goodItems.length && goodItems.length < okItems.length ? { low_quality_sources: okItems.filter((s) => s.qualityInfo?.poor).map((s) => s.name) } : {}),
       providers,
       available_engines: this.retryableProviders,
       // 部分失败已由 providers/failures 明示；这里只在全部失败时给一句汇总，避免重复占上下文。
@@ -449,24 +559,44 @@ export class SearchManager {
       ? { query: list[i], result: s.value }
       : { query: list[i], error: s.reason?.message || String(s.reason) }))
     const merged = mergeSearchResults(items)
-    if (engines.length) {
-      // 聚合每条查询的每源状态：count 求和、quality 取最高、任一成功即 ok。
-      const byName = new Map()
-      for (const s of settled) {
-        if (s.status !== 'fulfilled' || !Array.isArray(s.value?.providers)) continue
-        for (const p of s.value.providers) {
-          const cur = byName.get(p.name) || { name: p.name, ok: false, count: 0, quality: null }
-          cur.ok = cur.ok || p.ok === true
-          cur.count += Number(p.count) || 0
-          if (p.quality != null) cur.quality = Math.max(Number(cur.quality) || 0, Number(p.quality) || 0)
-          if (!p.ok && !cur.error) { cur.error = p.error || 'empty'; if (p.errorClass) cur.errorClass = p.errorClass }
-          byName.set(p.name, cur)
-        }
+    const fulfilled = settled
+      .map((s, i) => (s.status === 'fulfilled' ? { query: list[i], value: s.value } : null))
+      .filter(Boolean)
+    // 聚合每条查询的每源状态：count 求和、quality 取最高、任一成功即 ok。
+    const byName = new Map()
+    const lowQuality = new Set()
+    for (const { value } of fulfilled) {
+      if (Array.isArray(value?.low_quality_sources)) for (const n of value.low_quality_sources) lowQuality.add(n)
+      if (!Array.isArray(value?.providers)) continue
+      for (const p of value.providers) {
+        const cur = byName.get(p.name) || { name: p.name, ok: false, count: 0, quality: null }
+        cur.ok = cur.ok || p.ok === true
+        cur.count += Number(p.count) || 0
+        if (p.quality != null) cur.quality = Math.max(Number(cur.quality) || 0, Number(p.quality) || 0)
+        if (p.poor) cur.poor = true
+        if (!p.ok && !cur.error) { cur.error = p.error || 'empty'; if (p.errorClass) cur.errorClass = p.errorClass }
+        byName.set(p.name, cur)
       }
-      merged.engines = engines
-      merged.providers = [...byName.values()]
-      merged.available_engines = this.retryableProviders
-      if (merged.providers.length) merged.quality = Math.max(...merged.providers.map((p) => Number(p.quality) || 0))
+    }
+    if (engines.length) merged.engines = engines
+    if (byName.size) merged.providers = [...byName.values()]
+    if (lowQuality.size) merged.low_quality_sources = [...lowQuality]
+    merged.available_engines = this.retryableProviders
+    // 多查询质量：逐条保留分数，整体用最低分（有任一查询差就提示，不被另一条高结果掩盖）。
+    const perQuery = fulfilled
+      .map(({ query, value }) => ({
+        query,
+        quality: value?.quality != null ? Number(value.quality) : null,
+        ...(value?.qualityInfo ? { qualityInfo: value.qualityInfo } : {}),
+      }))
+      .filter((x) => x.quality != null)
+    if (perQuery.length) {
+      merged.qualityByQuery = perQuery
+      merged.quality = Math.min(...perQuery.map((x) => x.quality))
+      const worst = perQuery.slice().sort((a, b) => a.quality - b.quality)[0]
+      if (worst?.qualityInfo) merged.qualityInfo = worst.qualityInfo
+    } else if (merged.providers?.length) {
+      merged.quality = Math.max(...merged.providers.map((p) => Number(p.quality) || 0))
     }
     this.logger('debug', `[search] searchMany ${list.length} queries${engines.length ? ` × ${engines.join('/')}` : ''} → ${merged.results.length} merged results${merged.sources?.length ? ` sources=${merged.sources.join('/')}` : ''}${merged.failures.length ? `（${merged.failures.length} 条查询失败）` : ''}`)
     return merged

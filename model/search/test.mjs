@@ -6,6 +6,7 @@ import {
   createSearchManager,
   SearchManager,
   mergeSearchResults,
+  assessSearchQuality,
   makeSearchTools,
   createTavilyProvider,
   createExaProvider,
@@ -288,6 +289,110 @@ await test('质量门禁：Bing 泛结果 → 自动换 anysearch', async () => 
   eq(forced.provider, 'bing', '显式 engine=bing 时尊重用户选择')
 })
 
+// ---------- 7.6 质量评估：多维度信号 + 自动并行收敛 ----------
+await test('质量评估：多源深度结果 vs 同站/泛结果可区分', async () => {
+  const q = '星穹铁道 4.8 版本 前瞻'
+  const poor = assessSearchQuality('bing', { results: [
+    { title: '星（汉语文字）', url: 'https://baike.baidu.com/item/星', content: '星字的释义。' },
+    { title: '星 - 维基词典', url: 'https://zh.wiktionary.org/wiki/星', content: '星的读音。' },
+    { title: '星星', url: 'https://baike.baidu.com/item/星星', content: '星星的意思。' },
+    { title: '星', url: 'https://www.zdic.net/hans/星', content: '汉字。' },
+  ] }, q)
+  const good = assessSearchQuality('anysearch', { results: [
+    { title: '星穹铁道 4.8 版本前瞻汇总', url: 'https://a.com/a', content: '星穹铁道 4.8 版本前瞻：新角色与活动。' },
+    { title: '崩坏星穹铁道 4.8 前瞻直播', url: 'https://b.org/b', content: '4.8 版本前瞻直播时间与兑换码。' },
+    { title: '星穹铁道 4.8 卡池', url: 'https://c.net/c', content: '4.8 版本卡池与版本活动汇总。' },
+  ] }, q)
+  ok(poor.poor && poor.score < 45, `泛结果判差（${poor.score}）`)
+  ok(/no_query_overlap|thin_snippets|short_titles/.test(poor.reason || ''), `低质量原因可见（${poor.reason}）`)
+  ok(!good.poor && good.score >= 45, `多源深度结果判优（${good.score}）`)
+  ok(good.signals.domains >= 3 && good.signals.overlap >= 0.8, '质量信号含域名数/查询命中')
+
+  const dup = assessSearchQuality('p', { results: [
+    { title: '同一标题', url: 'https://a.com/x', content: '同一段内容'.repeat(20) },
+    { title: '同一标题', url: 'https://a.com/x#frag', content: '同一段内容'.repeat(20) },
+    { title: '同一标题', url: 'https://a.com/x/', content: '同一段内容'.repeat(20) },
+  ] }, '同一标题')
+  ok(dup.poor && /duplicate_results|duplicate_titles/.test(dup.reason || ''), `重复灌水判差（${dup.reason}）`)
+})
+
+await test('manager：质量差自动并行扩源并收敛到优质源', async () => {
+  const calls = []
+  const q = '星穹铁道 4.8 版本 前瞻'
+  const poor = (name, host) => ({
+    name, available: () => true,
+    async search(query) {
+      calls.push(name)
+      return { provider: name, query, results: [
+        { title: '星（汉语文字）', url: `https://${host}/1`, content: '星字的释义。' },
+        { title: '星 - 维基词典', url: `https://${host}/2`, content: '星的读音。' },
+        { title: '星字组词', url: `https://${host}/3`, content: '组词。' },
+      ] }
+    },
+  })
+  const good = {
+    name: 'good', available: () => true,
+    async search(query) {
+      calls.push('good')
+      return { provider: 'good', query, results: [
+        { title: '星穹铁道 4.8 版本前瞻汇总', url: 'https://a.com/a', content: '星穹铁道 4.8 版本前瞻：新角色与活动。' },
+        { title: '崩坏星穹铁道 4.8 前瞻直播', url: 'https://b.org/b', content: '4.8 版本前瞻直播时间与兑换码。' },
+        { title: '星穹铁道 4.8 卡池', url: 'https://c.net/c', content: '4.8 版本卡池与版本活动汇总。' },
+      ] }
+    },
+  }
+  let later = 0
+  const tail = { name: 'later', available: () => true, async search() { later++; return { provider: 'later', results: [] } } }
+  const mgr = new SearchManager({
+    providers: [poor('poor1', 'p1.com'), poor('poor2', 'p2.com'), good, tail],
+    fallbackOrder: ['poor1', 'poor2', 'good', 'later'],
+  })
+  const r = await mgr.search(q)
+  eq(r.provider, 'good', '收敛到优质源')
+  ok(r.quality >= 45, `最终质量达标（${r.quality}）`)
+  ok(r.providers.length === 3, `只探测到达标为止（attempts=${r.providers.map((p) => p.name).join(',')}）`)
+  ok(r.providers.filter((p) => p.poor).length === 2, '两个低质量源被标记 poor')
+  eq(later, 0, '达标后不再探测后续源')
+  ok(calls.includes('poor1') && calls.includes('poor2') && calls.includes('good'), '自动扩源确实并行探测多个源')
+})
+
+await test('searchEngines：显式多源只合并达标源，弱源结果被排除', async () => {
+  const q = '星穹铁道 4.8 版本 前瞻'
+  const good = { name: 'good', available: () => true, async search(query) { return { provider: 'good', query, results: [
+    { title: '星穹铁道 4.8 版本前瞻汇总', url: 'https://a.com/a', content: '星穹铁道 4.8 版本前瞻：新角色与活动。' },
+    { title: '崩坏星穹铁道 4.8 前瞻直播', url: 'https://b.org/b', content: '4.8 版本前瞻直播时间与兑换码。' },
+    { title: '星穹铁道 4.8 卡池', url: 'https://c.net/c', content: '4.8 版本卡池与版本活动汇总。' },
+  ] } } }
+  const weak = { name: 'weak', available: () => true, async search(query) { return { provider: 'weak', query, results: [
+    { title: '星', url: 'https://weak.com/1', content: '汉字。' },
+  ] } } }
+  const mgr = new SearchManager({ providers: [good, weak], fallbackOrder: ['weak'] })
+  const r = await mgr.searchEngines(q, ['good', 'weak'])
+  eq(r.provider, 'good', '只保留达标源')
+  eq(r.low_quality_sources, ['weak'], '弱源明确列出')
+  ok(r.results.every((x) => !x.url.includes('weak.com')), '弱源结果不进入合并结果')
+  ok(r.providers.find((p) => p.name === 'weak')?.poor === true, '弱源状态带 poor')
+})
+
+await test('searchMany：分查询质量汇总，差查询不被高查询掩盖', async () => {
+  const qGood = '星穹铁道 4.8 版本 前瞻'
+  const p = { name: 'p', available: () => true, async search(query) {
+    if (query === qGood) return { provider: 'p', query, results: [
+      { title: '星穹铁道 4.8 版本前瞻汇总', url: 'https://a.com/a', content: '星穹铁道 4.8 版本前瞻：新角色与活动。' },
+      { title: '崩坏星穹铁道 4.8 前瞻直播', url: 'https://b.org/b', content: '4.8 版本前瞻直播时间与兑换码。' },
+      { title: '星穹铁道 4.8 卡池', url: 'https://c.net/c', content: '4.8 版本卡池与版本活动汇总。' },
+    ] }
+    return { provider: 'p', query, results: [{ title: '星', url: 'https://p.com/1', content: '汉字。' }] }
+  } }
+  const mgr = new SearchManager({ providers: [p] })
+  const r = await mgr.searchMany([qGood, '另一个问题'])
+  eq(r.qualityByQuery.length, 2, '保留逐查询质量')
+  eq(r.quality, Math.min(...r.qualityByQuery.map((x) => x.quality)), '整体取最低质量')
+  ok(r.qualityInfo?.poor === true, '差查询的质量信息透出')
+  const text = formatResults(r)
+  ok(/分查询质量/.test(text) && /结果质量偏低/.test(text), '格式化文本提示逐查询质量')
+})
+
 // ---------- 7d. 显式多源：engines 并行、去重、状态回传 ----------
 await test('manager：engines 显式多源并行、跨源去重、回传各源状态', async () => {
   const calls = []
@@ -399,6 +504,15 @@ await test('formatResults / formatExtract', async () => {
   ok(multi.includes('可用搜索源') && multi.includes('exa'), '失败时给出可换源')
   const low = formatResults({ results: [{ title: 'A', url: 'https://a.com', content: 'c' }], quality: 20, providers: [{ name: 'bing', ok: true, count: 1, quality: 20 }] })
   ok(low.includes('结果质量偏低'), '低质量提示换源')
+  const lowDetailed = formatResults({
+    results: [{ title: 'A', url: 'https://a.com', content: 'c' }], quality: 39,
+    qualityInfo: { poor: true, reason: 'single_domain,thin_snippets' },
+    providers: [{ name: 'good', ok: true, count: 1, quality: 66 }, { name: 'weak', ok: true, count: 1, quality: 39, poor: true }],
+    low_quality_sources: ['weak'],
+    available_engines: ['good', 'exa'],
+  })
+  ok(lowDetailed.includes('single_domain') && lowDetailed.includes('已排除低质量源'), '低质量原因与排除源可见')
+  ok(lowDetailed.includes('weak') && lowDetailed.includes('(质量39·差)'), '源状态标注 poor')
   const ext = formatExtract({ results: [{ url: 'https://x.com', raw_content: '正文' }] })
   ok(ext.includes('正文'), 'formatExtract')
 })

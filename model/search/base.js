@@ -29,13 +29,24 @@ export function formatResults(result, { maxResults = 10, maxContent = 500 } = {}
   if (Array.isArray(result.providers) && (result.providers.length > 1 || result.providers.some((p) => p && p.ok === false))) {
     const status = result.providers.map((p) => {
       if (!p) return ''
-      if (p.ok) return `${p.name}:${p.count ?? 0}条${p.quality != null ? `(质量${p.quality})` : ''}`
+      if (p.ok) return `${p.name}:${p.count ?? 0}条${p.quality != null ? `(质量${p.quality}${p.poor ? '·差' : ''})` : ''}`
       return `${p.name}:失败${p.error ? `(${p.error})` : ''}${p.cooldownReason ? `[冷却:${p.cooldownReason}]` : ''}`
     }).filter(Boolean).join(' | ')
     if (status) parts.push(`🔁 搜索源：${status}`)
   }
-  const lowQuality = result.quality != null && Number(result.quality) < 45
-  if (lowQuality) parts.push(`⚠️ 结果质量偏低（${result.quality}），可换 engine 或 engines 重搜，不要直接据此下结论。`)
+  if (Array.isArray(result.qualityByQuery) && result.qualityByQuery.length > 1) {
+    const qs = result.qualityByQuery.map((x) => `「${String(x.query || '').slice(0, 24)}」${x.quality}`).join(' · ')
+    parts.push(`📊 分查询质量：${qs}`)
+  }
+  if (Array.isArray(result.low_quality_sources) && result.low_quality_sources.length) {
+    parts.push(`⚠️ 已排除低质量源：${result.low_quality_sources.join(', ')}；结论以其余来源为主。`)
+  }
+  const qualityInfo = result.qualityInfo
+  const lowQuality = result.quality != null && (Number(result.quality) < 45 || qualityInfo?.poor === true)
+  if (lowQuality) {
+    const reason = qualityInfo?.reason ? `：${qualityInfo.reason}` : ''
+    parts.push(`⚠️ 结果质量偏低（${result.quality}${reason}），可换 engine 或 engines 重搜，不要直接据此下结论。`)
+  }
   if (result.results?.length) {
     const items = result.results.slice(0, maxResults).map((r, i) => {
       const meta = [
@@ -53,7 +64,7 @@ export function formatResults(result, { maxResults = 10, maxContent = 500 } = {}
     parts.push(`⚠️ 部分查询未成功，结论需考虑覆盖缺口：${result.failures.map((f) => `「${f.query}」${f.error}`).join('；')}`)
   }
   const hasProviderFailure = Array.isArray(result.providers) && result.providers.some((p) => p && p.ok === false)
-  if (Array.isArray(result.available_engines) && result.available_engines.length && (result.failures?.length || hasProviderFailure || lowQuality)) {
+  if (Array.isArray(result.available_engines) && result.available_engines.length && (result.failures?.length || hasProviderFailure || lowQuality || result.low_quality_sources?.length)) {
     parts.push(`可用搜索源：${result.available_engines.slice(0, 12).join(', ')}（结果不理想可换 engine/engines 重试）`)
   }
   if (parts.length) return parts.join('\n\n')

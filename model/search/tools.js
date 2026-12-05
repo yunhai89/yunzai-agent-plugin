@@ -15,7 +15,7 @@ export function makeSearchTools(manager, defaults = {}) {
   return [
     {
       name: 'web_search',
-      description: '联网搜索（免费引擎优先 + 自动回退：Bing / DDG / AnySearch / Exa(keyless) / Tavily(keyless) / Keenable / Firecrawl / Parallel / You.com / SearXNG；配置 key 后可用 Brave / Perplexity 及增强额度）。输入查询词，返回排序后的相关结果 + 可选 AI 答案；用于获取实时信息或超出知识范围的内容。**遇到不认识的术语/缩写/梗/项目名/角色名，先用它搜索确认，不要直接反问用户或说不知道。** 核验关键事实时用 queries 一次并行发 2~4 个不同角度（官方一手/不同措辞/找反证），结果按 URL 去重合并。**若返回结果不理想（空/答非所问/质量提示偏低/只有转载/来源太单一），不要直接拿它回答：用 engines 显式指定 2~4 个其它搜索源（如 ["bing","ddg","exa"]）重搜，或换 engine 单个源重搜，工具会把多源结果去重合并并返回各源状态；结合多轮搜索结果再下结论。** 若所有搜索源都不可用，会返回结构化错误并附 alternatives，不要只反复重试本工具。',
+      description: '联网搜索（免费引擎优先 + 自动回退 + 质量收敛：Bing / DDG / AnySearch / Exa(keyless) / Tavily(keyless) / Keenable / Firecrawl / Parallel / You.com / SearXNG；配置 key 后可用 Brave / Perplexity 及增强额度）。输入查询词，返回排序后的相关结果 + 可选 AI 答案；用于获取实时信息或超出知识范围的内容。**遇到不认识的术语/缩写/梗/项目名/角色名，先用它搜索确认，不要直接反问用户或说不知道。** 核验关键事实时用 queries 一次并行发 2~4 个不同角度（官方一手/不同措辞/找反证），结果按 URL 去重合并。自动模式会先跑首选源；若结果质量不佳（单站/重复/摘要薄/查询不命中/条数少），会自动并行扩展其它源并收敛到质量最高的一批，不是盲目拿第一条结果。**若返回结果仍不理想（空/答非所问/质量提示偏低/只有转载/来源太单一），不要直接拿它回答：用 engines 显式指定 2~4 个其它搜索源（如 ["bing","ddg","exa"]）重搜，或换 engine 单个源重搜；工具会合并达标源、排除低质量源并返回各源质量/失败状态，结合多轮搜索结果再下结论。** 若所有搜索源都不可用，会返回结构化错误并附 alternatives，不要只反复重试本工具。',
       category: 'query',
       meta: { summary: '联网搜索（免费引擎优先/自动回退）', capabilities: ['net', 'net.search'] },
       parameters: {
@@ -29,7 +29,7 @@ export function makeSearchTools(manager, defaults = {}) {
           engine: { type: 'string', enum: ENGINES, description: '指定首选引擎（auto=按语言自动选；失败仍自动回退其它引擎）' },
           engines: {
             type: 'array', items: { type: 'string', enum: PROVIDER_ENUMS }, maxItems: 4,
-            description: '显式并行查询多个搜索源（1~4 个，如 ["bing","ddg","exa"]），结果按 URL 去重合并并返回各源质量/失败状态；用于默认结果不理想时换源重搜。指定后只跑这些源，不再自动回退。',
+            description: '显式并行查询多个搜索源（1~4 个，如 ["bing","ddg","exa"]），结果按 URL 去重合并并返回各源质量/失败状态；用于默认结果不理想时换源重搜。指定后只跑这些源、不再自动回退；若其中有达标源，会只合并达标源，弱源结果会被排除。',
           },
           include_domains: { type: 'array', items: { type: 'string' }, description: '只在指定域名内搜索（如官方站点，用于核对一手来源）' },
           exclude_domains: { type: 'array', items: { type: 'string' }, description: '排除指定域名（如已知内容农场）' },
