@@ -9,18 +9,11 @@
 > 「火萤这种生物很神奇吧？它们或许会扑向火烛，或许会突然老化。但在那之前的每一个夜晚，它们的光芒会比星星更耀眼。」
 > —— 流萤 ·《崩坏：星穹铁道》角色PV「壳中萤火」
 
-## 🚧 未发布（2026-12-05）
-
-- **配置热加载不中断回答**：Web / 锅巴 / `config.yaml` 保存后，若当前有 Agent 回答、定时任务或子代理在跑，会先等待这些在途任务自然结束，再回收旧运行时并按新配置重建，不再出现 `Request aborted by caller` / 回复被取消；`#agent重载` 仍保持强制立即重建。
-- **搜索质量与自动收敛**：`assessSearchQuality` 升级为来源域名多样性、摘要/标题深度、查询词命中（标题加权）、重复 URL/标题等多维评分；自动模式先跑首选源，质量不达标时并行扩源并收敛到达标源；显式 `engines` 只合并达标源、排除弱源，并返回 `qualityInfo` / `qualityByQuery` / 弱源列表与可换源。工具描述、搜索纪律与配置文档同步更新。
-- **会话短 ID**：新会话主 ID 直接使用独立 `c+8` 短 ID，不再用「群号 + 用户 ID + 序号」拼接；旧数字会话 ID 继续兼容。Web 会话回放、日志时间线统一展示短 ID，新日志文件名为 `<短会话ID>-<时间>.log`，旧日志文件保持可读。
-- **多提供商多模态判定**：修复 OpenCode `/models` 的 `modalities.input` MIME 列表（`image/jpeg` 等）未被识别为视觉能力；兼容 Anthropic `capabilities.pdf_input`、OpenRouter 旧版 `architecture.modality`、canonical_id / 大小写 / 厂商前缀；补齐 OpenCode、Command Code、豆包、GLM、Qwen、MiniMax、Grok、Gemini 3/4 等当前多模态模型兜底，并保留纯文本模型防误标。
-- **Web 回退模型链**：基础配置支持从已登记模型直接添加回退，自动带入厂商、协议、baseURL、API Key 与预设；支持上下调整尝试顺序、缺失模型/Key 提示和自定义端点，运行时继续读取 `agent.fallbackModels[]`。
-
 ## 🧾 最近版本
 
 | 版本 | 内容 |
 | --- | --- |
+| **v1.58.0** | 配置热加载不中断在途回答/任务：Web / 锅巴 / `config.yaml` 保存后，若有 Agent 回答、定时任务或子代理在跑，先等待其自然结束再回收旧运行时并按新配置重建，不再出现 `Request aborted by caller` / 回复被取消；`#agent重载` 仍强制立即重建。搜索质量评分升级为来源域名多样性、摘要/标题深度、查询词命中（标题加权）、重复 URL/标题等多维评估；自动模式质量不佳时并行扩源并收敛到达标源，显式 `engines` 只合并达标源、排除弱源，并返回 `qualityInfo`/`qualityByQuery`/可换源。新会话主 ID 改为独立 `c+8` 短 ID（不再用群号+用户+序号拼接，旧数字 ID 兼容）；Web 会话回放、日志时间线统一展示短 ID，新日志文件名为 `<短会话ID>-<时间>.log`。多模态判定修复 OpenCode `modalities.input` MIME 列表、Anthropic `capabilities.pdf_input`、OpenRouter 旧版 `architecture.modality`、canonical_id/大小写/厂商前缀，并补齐 OpenCode/Command Code/豆包/GLM/Qwen/MiniMax/Grok/Gemini 3/4 等当前多模态模型兜底。Web 基础配置回退模型链支持从已登记模型带入厂商凭据、上下排序、缺失 Key 提示与 `preset`。 |
 | **v1.57.0** | 配置中心交互与移动端修复：厂商/模型列表默认折叠为「名称 + 状态」摘要，点击展开编辑；模型 ID 改为可检索组合框（已有模型 + 厂商目录，支持手输、方向键/回车、空结果确认），下拉改为 portal 定位，修复被面板 `overflow-hidden` 裁剪、箭头点击无反应与透明底穿透；软键盘弹出时自动收起底部导航、保存栏贴键盘显示，补充 `interactive-widget=resizes-content` 与 16px 输入字号；补齐 `ink-4/lagoon-soft/jade-soft/amber-soft/coral-soft/line-soft/line-strong` 色板 token，修复部分样式失效。 |
 | **v1.56.0** | Web 配置中心「模型列表」支持从厂商实时拉取模型：模型栏新增「厂商模型」下拉，按当前行的 `protocol/preset/baseURL/apiKey` 调 `GET /api/models` 拉取列表，选择后回填模型 ID；同一厂商配置 5 分钟缓存、可手动刷新，拉取失败/未填 Key 时控件内提示，手输自定义 ID 的能力保留。后端接口此前已存在，本次完成前端接入。 |
 | **v1.55.1** | 工程拆分：`apps/agent.js`（4478 行）拆为薄入口 + `apps/agent/constants.js`、`streaming.js`、`runtime.js`、`context.js`、`chat.js` 与 `apps/agent/commands/{chat,admin,mcp,memory,tasks,persona,evolution}.js`。运行时装配、事件上下文、流式发送、命令实现各自独立；`Chat`/`getRuntime`/`fireReminder`/`makeDeltaStreamer`/`attachToolRuntime` 等对外导出保持不变，行为无变化。 |
