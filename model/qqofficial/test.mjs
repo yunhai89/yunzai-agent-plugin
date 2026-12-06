@@ -172,6 +172,19 @@ console.log('\n[4b] #指令 防 Markdown 标题误判')
   eq(heading.data, '# 标题', '正常 # 标题 不被误包')
 }
 
+console.log('\n[4c] 审批按钮卡片')
+{
+  const { buildApprovalCard } = await import('../../apps/agent/context.js')
+  const card = buildApprovalCard({ user_id: '1024:U' }, '0001', { tool: 'schedule_task', args: { prompt: '提醒' } }, 'U_OPENID')
+  ok(Array.isArray(card) && card[0]?.type === 'markdown', '审批卡片含 markdown')
+  ok(card[0].data.includes('待审批操作') && card[0].data.includes('schedule_task'), '卡片正文含操作与工具名')
+  const rows = card.filter((s) => s.type === 'button').flatMap((s) => s.data)
+  eq(rows.length, 2, '批准/拒绝两行按钮')
+  eq(rows[0][0].callback, '#确认 0001', '批准按钮回调指令')
+  eq(rows[1][0].callback, '#拒绝 0001', '拒绝按钮回调指令')
+  eq(rows[0][0].permission, ['U_OPENID'], '按钮仍只允许对应主人点击')
+}
+
 console.log('\n[5] markdown→纯文本 与 分片')
 {
   const md = '# 标题\n**粗体** 与 `code`\n- 列表一\n- 列表二\n[链接](https://a.b)\n```js\nconst a = 1\n```'

@@ -10,7 +10,7 @@ import { stripMarkers } from '../../model/sticker/parser.js'
 import { normalizeUsage } from '../../model/agent/messages.js'
 import { thinkingLogFields as fmtThinkingLogFields } from '../../model/llm/thinking.js'
 import { isCompletionToolAllowed, composePersonaSystemPrompt, groundingText, personaBreakReminder } from '../../model/persona/index.js'
-import { detectAdapter as detectQQAdapter, contextKind as qqContextKind, rawUserId as qqRawUserId, rawGroupId as qqRawGroupId, safeScopePart, groupRoleOf } from '../../model/qqofficial/index.js'
+import { detectAdapter as detectQQAdapter, buildMarkdownMessage, contextKind as qqContextKind, rawUserId as qqRawUserId, rawGroupId as qqRawGroupId, safeScopePart, groupRoleOf } from '../../model/qqofficial/index.js'
 import { isEventMaster } from '../../model/qqofficial/guard.js'
 import { sessionKeyOf } from '../../model/sandbox/index.js'
 
@@ -92,18 +92,71 @@ export function thinkingLogFields(agent, cfg) {
   return fmtThinkingLogFields({ thinkInfo: agent?.thinkInfo, thinking: agent?.thinking || cfg?.thinking || null })
 }
 
+/** 把配置里的 master ID 还原成 QQ 官方原始 openid（按钮 permission 只认原始值）。 */
+function rawMasterOpenid(mid, appId = '') {
+  let s = String(mid ?? '').trim()
+  if (s.startsWith('qg_')) s = s.slice(3)
+  if (appId && s.startsWith(`${appId}:`)) s = s.slice(appId.length + 1)
+  return s
+}
+
+/**
+ * 审批卡片（QQ 官方机器人）：Markdown + inline keyboard，点击直接走 #确认/#拒绝。
+ * 按钮默认只允许该 master 的原始 openid 点击；非官方协议或框架无 markdown/button 段时返回 null。
+ */
+export function buildApprovalCard(e, id, info, ownerId = '') {
+  const detail = JSON.stringify(info?.args || {}).slice(0, 800)
+  const md = [
+    `### 待审批操作`,
+    `**#${id}** · ${info?.tool || ''}`,
+    detail ? `\`\`\`json\n${detail}\n\`\`\`` : '',
+    `点击下方按钮直接授权/拒绝，也可回复「#确认 ${id}」或「#拒绝 ${id}」。`,
+  ].filter(Boolean).join('\n\n')
+  return buildMarkdownMessage(e, md, {
+    keyboard: [
+      [{ text: '✅ 批准', callback: `#确认 ${id}`, clicked_text: `已批准 #${id}` }],
+      [{ text: '❌ 拒绝', callback: `#拒绝 ${id}`, clicked_text: `已拒绝 #${id}` }],
+    ],
+    ownerId,
+    allowPublic: false,
+  })
+}
+
 export function notifyMaster(e, id, info) {
   const masters = Config.get().agent?.masters || []
   // 注：terminal 不再走审批（命令在 E2B 沙箱内执行），故这里没有 terminal 专用的风险特征分支
   const detail = JSON.stringify(info.args || {}).slice(0, 120)
   const text = `待审批 #${id}：${info.tool} ${detail}\n回复「#确认 ${id}」或「#拒绝 ${id}」`
   try {
+    // QQ 官方机器人：优先发送按钮卡片；点击回调文本仍是 #确认/#拒绝，但用户不需要手输命令。
+    // 定时任务路径没有真实事件，用 selfId/appId 找到 Bot.bots[appId] 判断是否官方。
+    const rootBot = (typeof Bot !== 'undefined' && Bot) || null
+    const appId = String(e?._qqbot?.appId || e?.selfId || e?.self_id || '')
+    const officialBot = appId && rootBot?.bots?.[appId] ? rootBot.bots[appId] : null
+    const official = !!(officialBot || (e && detectQQAdapter(e).official))
+    const bot = officialBot || rootBot
     for (const rawMid of masters) {
       const mid = String(rawMid ?? '').trim()
       if (!mid) continue
-      const bot = (typeof Bot !== 'undefined' && Bot) || null
+      const target = bot?.pickFriend?.(mid)
+      if (!target?.sendMsg) continue
+      const ownerId = rawMasterOpenid(mid, appId)
+      const card = official && ownerId ? buildApprovalCard(e || {}, id, info, ownerId) : null
       // 异步发送必须挂 rejection 处理（同步 catch 捕获不了 Promise 拒绝 → unhandledRejection）
-      Promise.resolve(bot?.pickFriend?.(mid)?.sendMsg?.(text)).catch((err) => Log.warn('notifyMaster 私信发送失败', mid, err?.message || err))
+      Promise.resolve((async () => {
+        let cardOk = false
+        if (card) {
+          try {
+            const r = await target.sendMsg(card)
+            // 卡片发送失败（含 markdown 被拒）才退回纯文本指令，避免重复发两遍
+            const failed = r && ((Array.isArray(r.error) && r.error.length) || r.ok === false)
+            cardOk = !failed
+          } catch (err) {
+            Log.warn('notifyMaster 审批卡片发送失败，回退文本', mid, err?.message || err)
+          }
+        }
+        if (!cardOk) await target.sendMsg(text)
+      })()).catch((err) => Log.warn('notifyMaster 私信发送失败', mid, err?.message || err))
     }
     if (!masters.length && e.isGroup) Promise.resolve(e.reply('⚠️ 有动作待审批，但未配置 master 接收通知（agent.masters）')).catch(() => {})
   } catch (err) {
@@ -152,7 +205,7 @@ export function ctxFromInfo(info) {
     // 同时把提示发到任务创建者所在会话（群任务发群、私聊任务发私聊）。
     notify: (id, nInfo) => {
       // 私信主人（复用交互路径的通知逻辑）+ 把提示发回任务创建者所在会话
-      notifyMaster({ isGroup, reply: () => {} }, id, nInfo) // reply 给空实现：未配 masters 时不因 e.reply 缺失而报错
+      notifyMaster({ isGroup, selfId: info.selfId || '', reply: () => {} }, id, nInfo) // reply 给空实现：未配 masters 时不因 e.reply 缺失而报错
       const text = `待审批 #${id}：${nInfo?.tool || ''}\n回复「#确认 ${id}」或「#拒绝 ${id}」`
       Promise.resolve(sendByInfo({ groupId, userId, selfId: info.selfId }, text))
         .catch((err) => Log.warn('定时任务审批通知发送失败', err?.message || err))
