@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildSituationalContext, formatHistory, messageToText, formatNow, periodOfDay, MET_PREFIX, ACTIVE_PREFIX } from './perception.js'
+import { buildSituationalContext, formatHistory, messageToText, formatNow, periodOfDay, nowContextText, taskTimeContext, MET_PREFIX, ACTIVE_PREFIX } from './perception.js'
 import { memoryKv } from './agent/store/kv.js'
 
 let passed = 0
@@ -131,6 +131,10 @@ await test('formatNow / periodOfDay：本地精确时间 + 时段不四舍五入
   const out = await buildSituationalContext({ ctx: { userId: 'u' }, runtime: mockRuntime(), e: {}, kv: memoryKv(), cfg: {}, bot: null })
   ok(out.includes('这是系统提供的准确时间'), '时间行含"据实回答勿估算"指令')
   ok(out.includes('四舍五入'), '时间行明示勿凑整')
+  const taskTime = taskTimeContext(new Date(2026, 11, 7, 9, 12, 0))
+  ok(taskTime.includes('2026-12-07 09:12') && taskTime.includes('定时任务'), '定时任务时间使用本次执行日期')
+  ok(taskTime.includes('不要沿用任务创建时的日期'), '定时任务时间覆盖创建时旧日期')
+  ok(nowContextText(new Date(2026, 11, 7, 9, 12, 0)).includes('当前时间'), '对话时间上下文可用')
 })
 
 // ---------- 总结 ----------

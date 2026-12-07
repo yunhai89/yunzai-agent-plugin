@@ -36,8 +36,14 @@ export function formatNow(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} 周${WEEK[d.getDay()]}（${periodOfDay(d.getHours())}）`
 }
 
-function nowStr() {
-  return formatNow(new Date())
+/** 交互对话的当前时间说明（每轮注入；精确到分钟，禁止模型凭感觉估日期）。 */
+export function nowContextText(d = new Date()) {
+  return `【当前时间】${formatNow(d)}。这是系统提供的准确时间——用户问"现在几点/几号/周几"或需要相对时间判断时，直接据此回答（精确到分钟），不要凭感觉估算或四舍五入。`
+}
+
+/** 定时任务执行的当前时间说明：明确覆盖任务创建时残留的“今天/昨天/明天”等相对日期。 */
+export function taskTimeContext(d = new Date()) {
+  return `【当前时间】${formatNow(d)}。这是本次定时任务执行的真实时间；任务描述里的“今天/昨天/明天/本周”等相对日期一律按此换算，不要沿用任务创建时的日期或旧上下文。`
 }
 
 function roleLabel(ctx) {
@@ -199,7 +205,7 @@ async function recentHistory({ ctx, e, kv, bot, historyCount }) {
  */
 export async function buildSituationalContext({ ctx, runtime, e, kv, cfg, bot, historyCount = 15, sessionLen } = {}) {
   const parts = []
-  parts.push(`【当前时间】${nowStr()}。这是系统提供的准确时间——用户问"现在几点/几号/周几"或需要相对时间判断时，直接据此回答（精确到分钟），不要凭感觉估算或四舍五入。`)
+  parts.push(nowContextText())
   // Bot 自身信息（用 Yunzai e.bot/e.self_id 获取，AI 需要知道自己是谁）
   const b = bot || ctx?.bot || e?.bot
   const selfId = e?.self_id || ctx?.bot?.uin || b?.uin || ''

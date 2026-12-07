@@ -13,6 +13,7 @@ import { isCompletionToolAllowed, composePersonaSystemPrompt, groundingText, per
 import { detectAdapter as detectQQAdapter, buildMarkdownMessage, contextKind as qqContextKind, rawUserId as qqRawUserId, rawGroupId as qqRawGroupId, safeScopePart, groupRoleOf } from '../../model/qqofficial/index.js'
 import { isEventMaster } from '../../model/qqofficial/guard.js'
 import { sessionKeyOf } from '../../model/sandbox/index.js'
+import { taskTimeContext } from '../../model/perception.js'
 
 export function ownsScheduleRecord(rec, ctx) {
   if (!rec || !ctx) return false
@@ -320,6 +321,8 @@ export const makeFireDispatch = (rt) => {
       try {
         const r = await rt.makeAgent().run(info.prompt, {
           ctx, maxTurns: cfg.schedule?.taskMaxTurns || 200, taskId,
+          // 定时任务没有交互事件/会话历史，必须显式注入本次执行时间；否则模型会沿用创建日期或凭感觉猜“今天”。
+          context: taskTimeContext(),
           onToolEnd: (tc, content) => { try { rt.usageStats?.recordToolResult?.(tc?.name, content) } catch { /* 统计不阻塞 */ } },
         })
         // 与交互路径一致的可观测性：用量统计 + 进化采迹 + 自评审（此前定时任务全部旁路）
